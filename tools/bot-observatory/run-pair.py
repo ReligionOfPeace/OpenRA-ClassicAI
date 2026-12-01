@@ -5,6 +5,7 @@ import argparse
 from dataclasses import dataclass
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -31,7 +32,25 @@ class MatchProfile:
 def prepare_profile(args, session):
     settings = PROFILE.read_text(encoding="utf-8")
     if not args.benchmark:
-        return MatchProfile(settings, "blitz.oramap", "normal/russia/2")
+        map_name = args.map or "blitz.oramap"
+        opponent = args.opponent or "normal"
+        map_uid = None
+        if args.map:
+            archive = args.engine / "mods" / "ra" / "maps" / map_name
+            utility = args.engine / "bin" / "OpenRA.Utility.dll"
+            if not archive.is_file() or not utility.is_file():
+                raise RuntimeError("The selected stock map and a built OpenRA.Utility.dll are required.")
+            result = subprocess.run(
+                [args.dotnet, str(utility.resolve()), "ra-classic", "--map-hash", str(archive.resolve())],
+                cwd=args.engine, env=dict(os.environ, ENGINE_DIR=".."), check=False,
+                capture_output=True, text=True, timeout=30,
+            )
+            map_uid = result.stdout.strip()
+            if result.returncode or not re.fullmatch(r"[0-9a-f]{40}", map_uid):
+                raise RuntimeError(f"Could not read the OpenRA map UID for {map_name}.")
+            settings = re.sub(r"(?m)^\tMap: [0-9a-f]{40}$", f"\tMap: {map_uid}", settings, count=1)
+        settings = settings.replace("normal: Multi1", f"{opponent}: Multi1")
+        return MatchProfile(settings, map_name, f"{opponent}/russia/2", map_uid)
 
     archive = session / MAP_NAME
     waves = wave_schedule()
@@ -245,11 +264,18 @@ def main():
     parser.add_argument("--intervals", nargs=2, type=int, default=[2, 4], metavar=("A", "B"))
     parser.add_argument("--timeout", type=int, default=360, help="Maximum wall-clock seconds per match")
     parser.add_argument("--benchmark", action="store_true", help="Use the fixed opponent on Observatory Range")
+    parser.add_argument("--map", metavar="MAP.oramap", help="Use a stock Red Alert map instead of Blitz")
+    parser.add_argument("--opponent", choices=("rush", "normal", "turtle", "naval"),
+                        help="Change the Soviet opponent profile for both skirmishes")
     parser.add_argument("--max-ticks", type=int,
                         help="Stop at this simulation tick. Defaults to 12000 for the benchmark and zero for Blitz.")
     parser.add_argument("--dotnet", default="dotnet", help="Path to the .NET executable")
     parser.add_argument("--platform", help="Optional OpenRA platform assembly name")
     args = parser.parse_args()
+    if args.benchmark and (args.map or args.opponent):
+        parser.error("The fixed benchmark has its own map and opponent.")
+    if args.map and not re.fullmatch(r"[a-z0-9-]+\.oramap", args.map):
+        parser.error("Use a stock map filename such as warwind.oramap.")
     if args.max_ticks is None:
         args.max_ticks = 12000 if args.benchmark else 0
     if args.benchmark and args.max_ticks == 0:
@@ -278,7 +304,7 @@ def main():
         return 0 if print_comparison(first, second, benchmark_limit) else 1
     except KeyboardInterrupt:
         parser.exit(130, f"Run interrupted. Partial output is in {session}\n")
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"{error}\nPartial output is in {session}\n")
 
 

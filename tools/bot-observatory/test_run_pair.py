@@ -1,10 +1,15 @@
+from argparse import Namespace
 from contextlib import redirect_stdout
 import io
 import runpy
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-print_comparison = runpy.run_path(Path(__file__).with_name("run-pair.py"))["print_comparison"]
+runner = runpy.run_path(Path(__file__).with_name("run-pair.py"))
+print_comparison = runner["print_comparison"]
+prepare_profile = runner["prepare_profile"]
 
 
 def match(attack, cutoff, loss=None):
@@ -39,3 +44,27 @@ class CombatComparisonTests(unittest.TestCase):
         self.assertIn("No common window", text)
         self.assertIn("A opening contact —, 1 losses", text)
         self.assertIn("B first attack unobserved through 6.00 s", text)
+
+
+class MapProfileTests(unittest.TestCase):
+    def test_stock_map_and_opponent_are_applied_together(self):
+        with TemporaryDirectory() as directory:
+            engine = Path(directory)
+            map_path = engine / "mods/ra/maps/ore-gardens.oramap"
+            map_path.parent.mkdir(parents=True)
+            map_path.touch()
+            utility = engine / "bin/OpenRA.Utility.dll"
+            utility.parent.mkdir()
+            utility.touch()
+            args = Namespace(benchmark=False, map=map_path.name, opponent="turtle",
+                             engine=engine, dotnet="dotnet")
+            map_uid = "a" * 40
+            with patch("subprocess.run") as run:
+                run.return_value.returncode = 0
+                run.return_value.stdout = map_uid + "\n"
+                profile = prepare_profile(args, engine)
+                self.assertEqual(run.call_args.args[0][-2:], ["--map-hash", str(map_path.resolve())])
+            self.assertIn("\tMap: " + map_uid, profile.settings)
+            self.assertIn("\t\tturtle: Multi1", profile.settings)
+            self.assertEqual(profile.opponent, "turtle/russia/2")
+            self.assertEqual(profile.map_uid, map_uid)

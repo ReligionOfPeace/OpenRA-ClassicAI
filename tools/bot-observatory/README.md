@@ -84,6 +84,24 @@ Compare Blitz runs with the same game speed, renderer, lobby settings, and
 opponent. A reactive opponent can behave differently after the first
 divergence.
 
+## Compare on another stock map
+
+Build the OpenRA utility alongside the skirmish client. Choose a bundled
+`.oramap` filename and an opponent, then use the same options for both
+cadences:
+
+```sh
+dotnet build OpenRA.Utility/OpenRA.Utility.csproj -p:TargetPlatform=osx-arm64
+python3 tools/bot-observatory/run-pair.py . \
+  --content "$HOME/Library/Application Support/OpenRA/Content" \
+  --output ./observatory-runs --seed 42 --intervals 2 4 \
+  --map ore-gardens.oramap --opponent turtle --max-ticks 6000
+```
+
+The runner asks OpenRA for the selected map's UID and checks the exported
+map and opponent in both logs. Use an appropriate map if selecting a naval
+opponent. The fixed-opponent benchmark below keeps its own map and opponent.
+
 ## Run the fixed-opponent benchmark
 
 Add `--benchmark` to run the original Observatory Range map. The launcher
