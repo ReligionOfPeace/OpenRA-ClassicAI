@@ -101,10 +101,11 @@ def run_match(args, session, interval, profile):
         shutil.copyfile(profile.archive, map_dir / profile.map_name)
     (support / "settings.yaml").write_text(profile.settings, encoding="utf-8")
     (support / "Content").symlink_to(args.content.resolve(), target_is_directory=True)
+    isolate_bot_random = args.benchmark or args.isolate_bot_random
     env = dict(os.environ, OPENRA_OBSERVATORY_DIR=str(run), OPENRA_OBSERVATORY_SEED=str(args.seed),
                OPENRA_OBSERVATORY_SPAWN="1", OPENRA_OBSERVATORY_INTERVAL=str(interval),
                OPENRA_OBSERVATORY_AUTOSTOP="1", OPENRA_OBSERVATORY_MAX_TICKS=str(args.max_ticks),
-               OPENRA_OBSERVATORY_BOT_RANDOM="isolated" if args.benchmark else "shared")
+               OPENRA_OBSERVATORY_BOT_RANDOM="isolated" if isolate_bot_random else "shared")
     command = [
         args.dotnet, str(args.engine.resolve() / "bin/OpenRA.dll"), "Engine.EngineDir=..",
         f"Engine.SupportDir={support}", "Game.Mod=ra-classic", f"Launch.Map={profile.map_name}",
@@ -146,7 +147,7 @@ def run_match(args, session, interval, profile):
     setup = match["setup"]
     actual = (setup["seed"], setup.get("localSeed"), setup.get("botRandomSeed"), setup["botTickInterval"],
               setup["spawn"], setup["difficulty"], setup["opponent"])
-    bot_seed = ~args.seed if args.benchmark else None
+    bot_seed = ~args.seed if isolate_bot_random else None
     expected = (args.seed, ~args.seed, bot_seed, interval, "1", "classic-normal", profile.opponent)
     if actual != expected or (profile.map_uid is not None and setup["mapUid"] != profile.map_uid):
         raise RuntimeError(f"Unexpected match settings in {path}.")
@@ -264,6 +265,8 @@ def main():
     parser.add_argument("--intervals", nargs=2, type=int, default=[2, 4], metavar=("A", "B"))
     parser.add_argument("--timeout", type=int, default=360, help="Maximum wall-clock seconds per match")
     parser.add_argument("--benchmark", action="store_true", help="Use the fixed opponent on Observatory Range")
+    parser.add_argument("--isolate-bot-random", action="store_true",
+                        help="Use a seeded bot random stream separate from presentation draws")
     parser.add_argument("--map", metavar="MAP.oramap", help="Use a stock Red Alert map instead of Blitz")
     parser.add_argument("--opponent", choices=("rush", "normal", "turtle", "naval"),
                         help="Change the Soviet opponent profile for both skirmishes")

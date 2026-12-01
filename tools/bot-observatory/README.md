@@ -92,7 +92,11 @@ the local random seed. Both seeds are recorded. On Blitz, the two bots
 share this local stream with each other and some presentation effects.
 Compare Blitz runs with the same game speed, renderer, lobby settings, and
 opponent. A reactive opponent can behave differently after the first
-divergence.
+divergence. For stock-map repeats, add `--isolate-bot-random` to separate
+both bots' random draws from presentation draws. The bots still share a
+stream with each other. The runner checks the exported `setup.botRandomSeed`
+in both matches. Keep this option consistent across repeats. The fixed
+benchmark already uses the isolated stream.
 
 ## Compare on another stock map
 
