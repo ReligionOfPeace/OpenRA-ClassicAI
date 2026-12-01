@@ -5,20 +5,40 @@ outcomes in two OpenRA runs. Open
 [`index.html`](index.html) in a browser. The viewer starts with two simulated
 runs, reads imported JSON locally, and shows both runs on one elapsed-time scale.
 
+## Check the viewer
+
+From the repository root, run the dependency-free checks with Node.js 22 or
+later:
+
+```sh
+node --test tools/bot-observatory/viewer.test.cjs
+```
+
+The suite drives the viewer's file inputs and timeline handlers with a minimal
+DOM harness. It checks historical log import, the inclusive observation
+cutoff, rejection of duplicate unit losses, and how the timeline displays a
+retreat decision that issued zero orders. No game assets or match recording
+are required. GitHub's Linux CI runs the same suite.
+
 ## Record a cadence pair
 
-The [OpenRA exporter patch](openra-exporter.patch) targets
-`hydek12/OpenRA-ClassicAI` at commit `02ab064f89aa65ab7e3d38abf201586136d64082`.
-Apply it from that checkout and build with the .NET 10 SDK. On Apple Silicon,
-use the `osx-arm64` native target.
+On an Observatory checkout the exporter is already integrated. Build directly
+from the repository root with the .NET 10 SDK. On Apple Silicon use the
+`osx-arm64` native target.
+
+```sh
+dotnet build OpenRA.Launcher/OpenRA.Launcher.csproj -p:TargetPlatform=osx-arm64
+dotnet build OpenRA.Platforms.Default/OpenRA.Platforms.Default.csproj -p:TargetPlatform=osx-arm64
+dotnet build OpenRA.Mods.Cnc/OpenRA.Mods.Cnc.csproj -p:TargetPlatform=osx-arm64
+```
+
+For a separate baseline checkout pinned at
+`02ab064f89aa65ab7e3d38abf201586136d64082`, apply the
+[exporter patch](openra-exporter.patch) before building:
 
 ```sh
 git apply --check /path/to/bot-observatory/openra-exporter.patch
 git apply /path/to/bot-observatory/openra-exporter.patch
-
-dotnet build OpenRA.Launcher/OpenRA.Launcher.csproj -p:TargetPlatform=osx-arm64
-dotnet build OpenRA.Platforms.Default/OpenRA.Platforms.Default.csproj -p:TargetPlatform=osx-arm64
-dotnet build OpenRA.Mods.Cnc/OpenRA.Mods.Cnc.csproj -p:TargetPlatform=osx-arm64
 ```
 
 Run the pair from a desktop session with OpenRA's Red Alert content installed.
