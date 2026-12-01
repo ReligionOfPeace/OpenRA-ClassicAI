@@ -102,3 +102,19 @@ test('a retreat decision with no issued orders stays visible at the cutoff', asy
   slider.listeners.get('input')();
   assert.match(ui.byId('combat-summaries').children[0].contents, /1 retreat decision · 0 unit orders issued/);
 });
+
+test('every bundled match log imports through the file input', async () => {
+  const directories = fs.readdirSync(__dirname).filter(name => name.endsWith('-runs') || name === 'runs');
+  let count = 0;
+  for (const directory of directories) {
+    const folder = path.join(__dirname, directory);
+    for (const filename of fs.readdirSync(folder).filter(name => name.endsWith('.json'))) {
+      const ui = viewer();
+      const run = JSON.parse(fs.readFileSync(path.join(folder, filename), 'utf8'));
+      await ui.load(run);
+      assert.equal(ui.byId('error').contents, '', path.join(directory, filename));
+      ++count;
+    }
+  }
+  assert.ok(count > 0, 'Expected bundled match logs');
+});

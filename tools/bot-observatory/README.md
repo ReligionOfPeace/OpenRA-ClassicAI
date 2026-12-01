@@ -17,7 +17,8 @@ node --test tools/bot-observatory/viewer.test.cjs
 The suite drives the viewer's file inputs and timeline handlers with a minimal
 DOM harness. It checks historical log import, the inclusive observation
 cutoff, rejection of duplicate unit losses, and how the timeline displays a
-retreat decision that issued zero orders. No game assets or match recording
+retreat decision that issued zero orders. It also imports every bundled match
+log through the same file-input handler. No game assets or match recording
 are required. GitHub's Linux CI runs the same suite.
 
 ## Compare the same amount of combat time
