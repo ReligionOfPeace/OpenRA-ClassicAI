@@ -118,3 +118,29 @@ test('every bundled match log imports through the file input', async () => {
   }
   assert.ok(count > 0, 'Expected bundled match logs');
 });
+
+test('jump to shared cutoff excludes combat after the shorter run ends', async () => {
+  const ui = viewer();
+  const longer = ui.sample();
+  longer.observation.observedThroughTick = 2600;
+  longer.combatTimeline.events.at(-1).tick = 2550;
+  await ui.load(ui.sample(), 'a');
+  await ui.load(longer, 'b');
+  assert.equal(ui.byId('error').contents, '');
+  const button = ui.byId('combat-shared-window');
+  assert.equal(button.disabled, false);
+  button.listeners.get('click')();
+  assert.equal(ui.byId('combat-time').value, '28.00');
+  const [shortRun, longRun] = ui.byId('combat-summaries').children;
+  assert.match(shortRun.contents, /1 tracked loss /);
+  assert.match(longRun.contents, /0 tracked losses /);
+});
+
+test('jump to shared cutoff is disabled when one run has no opening trace', async () => {
+  const ui = viewer();
+  const run = ui.sample();
+  delete run.combatTimeline;
+  await ui.load(run, 'b');
+  assert.equal(ui.byId('error').contents, '');
+  assert.equal(ui.byId('combat-shared-window').disabled, true);
+});

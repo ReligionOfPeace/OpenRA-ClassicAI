@@ -6,6 +6,7 @@ const combatViewer = (() => {
   const slider = byId('combat-time');
   const position = byId('combat-position');
   const openingOnly = byId('combat-opening-only');
+  const sharedWindow = byId('combat-shared-window');
   const filter = byId('combat-filter');
   const previous = byId('combat-previous');
   const next = byId('combat-next');
@@ -24,6 +25,7 @@ const combatViewer = (() => {
   let rails = [];
   let stops = [];
   let mixed = false;
+  let sharedCutoff = null;
 
   const whole = value => Number.isSafeInteger(value) && value >= 0;
   const label = value => typeof value === 'string' && value.trim().length > 0;
@@ -181,6 +183,10 @@ const combatViewer = (() => {
   function rebuild(resetPosition = false) {
     const aligned = relative();
     byId('combat-relative').hidden = !aligned;
+    const covered = models.filter(model => model.trace && Number.isFinite(model.anchor));
+    sharedCutoff = aligned && covered.length === models.length
+      ? Math.min(...covered.map(model => eventTime(model, model.end))) : null;
+    sharedWindow.disabled = sharedCutoff === null;
     byId('combat-match-note').hidden = aligned;
     byId('combat-match-note').textContent = 'Use Inspect at above to change the shared match clock.';
     extent = Math.max(.01, ...models.filter(model => model.trace && (!aligned || Number.isFinite(model.anchor)))
@@ -365,6 +371,9 @@ const combatViewer = (() => {
   clock.addEventListener('change', () => rebuild(true));
   openingOnly.addEventListener('change', () => rebuild());
   filter.addEventListener('change', () => rebuild());
+  sharedWindow.addEventListener('click', () => {
+    if (sharedCutoff !== null) seek(sharedCutoff, true);
+  });
   slider.addEventListener('input', draw);
   position.addEventListener('change', () => seek(Number.isFinite(position.valueAsNumber) ? position.valueAsNumber : Number(slider.value)));
   previous.addEventListener('click', () => {

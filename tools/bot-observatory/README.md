@@ -28,7 +28,9 @@ each run. When both orders are observed, it counts events only through the
 shorter shared follow-up window. Events at that boundary count. If either
 opening is unobserved, the runner reports that there is no common window
 and gives the individual coverage it has. The JSON exports still contain
-each complete recorded trace.
+each complete recorded trace. In the browser viewer, choose **Since first
+attack order** and click **Jump to shared cutoff** to inspect the same
+window. The slider can still show a longer individual trace.
 
 The comparison checks run with:
 
