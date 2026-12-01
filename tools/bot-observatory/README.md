@@ -32,6 +32,13 @@ each complete recorded trace. In the browser viewer, choose **Since first
 attack order** and click **Jump to shared cutoff** to inspect the same
 window. The slider can still show a longer individual trace.
 
+The simulated examples open with the cursor at 28.00 seconds, which is the
+full recorded follow-up for Run A. [Before clicking the button](screenshots/before-cutoff.jpg)
+
+After clicking **Jump to shared cutoff**, the cursor moves to 19.60 seconds.
+Both runs have observations through that point after their respective first
+attack orders. [After clicking the button](screenshots/shared-cutoff.jpg)
+
 The comparison checks run with:
 
 ```sh
