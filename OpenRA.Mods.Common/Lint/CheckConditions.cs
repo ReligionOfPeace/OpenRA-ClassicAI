@@ -12,6 +12,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using OpenRA.Mods.Common.Traits;
 using OpenRA.Server;
 using OpenRA.Traits;
 
@@ -31,6 +32,11 @@ namespace OpenRA.Mods.Common.Lint
 
 		static void Run(Action<string> emitError, Action<string> emitWarning, Ruleset rules)
 		{
+			var difficultyConditions = rules.Actors.TryGetValue(SystemActors.World.ToString().ToLowerInvariant(), out var world)
+				? world.TraitInfos<CustomDifficultyRulesInfo>().SelectMany(info => info.Presets.Values)
+					.SelectMany(preset => preset.PossibleConditions()).ToHashSet()
+				: [];
+
 			foreach (var actorInfo in rules.Actors)
 			{
 				var granted = new HashSet<string>();
@@ -70,9 +76,13 @@ namespace OpenRA.Mods.Common.Lint
 				if (unconsumed.Count != 0)
 					emitWarning($"Actor type `{actorInfo.Key}` grants conditions that are not consumed: {unconsumed.JoinWith(", ")}.");
 
-				var ungranted = consumed.Except(granted).ToList();
-				if (ungranted.Count != 0)
-					emitError($"Actor type `{actorInfo.Key}` consumes conditions that are not granted: {ungranted.JoinWith(", ")}.");
+				var ungranted = consumed.Except(granted);
+				if (actorInfo.Value.HasTraitInfo<CustomDifficultyPlayerConditionInfo>())
+					ungranted = ungranted.Except(difficultyConditions);
+
+				var missing = ungranted.ToList();
+				if (missing.Count != 0)
+					emitError($"Actor type `{actorInfo.Key}` consumes conditions that are not granted: {missing.JoinWith(", ")}.");
 			}
 		}
 	}

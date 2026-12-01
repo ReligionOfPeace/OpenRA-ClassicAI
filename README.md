@@ -22,6 +22,33 @@ EA has not endorsed and does not support this product.
 
 Check our [Playing the Game](https://github.com/OpenRA/OpenRA/wiki/Playing-the-game) Guide to win multiplayer matches.
 
+## Bot Observatory
+
+Open [the Bot Observatory viewer](tools/bot-observatory/index.html) in a
+browser and import two Red Alert Classic match logs to compare production,
+squad openings, combat, and retreats. The [Observatory guide](tools/bot-observatory/README.md)
+covers building the integrated exporter, recording runs, and running the
+viewer regression checks. The bundled gameplay evidence covers Red Alert
+Classic.
+
+## Validate the Classic difficulty mods
+
+Build OpenRA Utility and the C&C and Dune 2000 mod assemblies, then lint the
+three Classic rulesets. For example, on Apple Silicon:
+
+```sh
+dotnet build OpenRA.Utility/OpenRA.Utility.csproj -p:TargetPlatform=osx-arm64
+dotnet build OpenRA.Mods.Cnc/OpenRA.Mods.Cnc.csproj -p:TargetPlatform=osx-arm64
+dotnet build OpenRA.Mods.D2k/OpenRA.Mods.D2k.csproj -p:TargetPlatform=osx-arm64
+for mod in ra-classic cnc-classic d2k-classic; do
+  TREAT_WARNINGS_AS_ERRORS=true ./utility.sh "$mod" --check-yaml || exit 1
+done
+```
+
+The rules checker recognizes preset conditions on actors with the difficulty
+condition trait. Misspelled or undeclared conditions still fail lint. The
+Classic mod titles and window labels come from their Fluent files.
+
 ## Contribute
 
 * Please read [INSTALL.md](https://github.com/OpenRA/OpenRA/blob/bleed/INSTALL.md) and [Compiling](https://github.com/OpenRA/OpenRA/wiki/Compiling) on how to set up an OpenRA development environment.
