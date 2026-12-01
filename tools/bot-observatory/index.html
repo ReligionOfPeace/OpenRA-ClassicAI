@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Bot Observatory</title>
+<link rel="stylesheet" href="style.css">
+<script src="squads.js" defer></script>
+<script src="combat.js" defer></script>
+<script src="economy.js" defer></script>
+<script src="app.js" defer></script>
+<main>
+  <h1>The Bot Observatory</h1>
+  <p>Compare production, squads, and combat across two OpenRA runs.</p>
+  <div class="controls">
+    <label>Run A <input id="run-a" type="file" accept=".json,application/json"></label>
+    <label>Run B <input id="run-b" type="file" accept=".json,application/json"></label>
+    <button id="reset" type="button">Load example runs</button>
+  </div>
+  <p id="status" role="status"></p>
+  <p id="error" role="alert"></p>
+  <section aria-labelledby="timeline">
+    <h2 id="timeline">Match timeline</h2>
+    <div id="tracks" aria-hidden="true"></div>
+    <div id="comparison"></div>
+  </section>
+  <div id="timeline-cursor" class="economy-cursor" hidden>
+    <label>Inspect at <input id="economy-position" type="number" min="0" step="0.01"> s</label>
+    <div id="economy-attacks" class="economy-attacks" hidden>
+      <button type="button" id="economy-attack-a" hidden>Run A first attack</button>
+      <button type="button" id="economy-attack-b" hidden>Run B first attack</button>
+    </div>
+    <input id="economy-time" type="range" min="0" step="0.01" aria-label="Timeline position">
+  </div>
+  <section id="squads" aria-labelledby="squads-title">
+    <h2 id="squads-title">Squads and attacks</h2>
+    <p id="squads-empty" hidden>These logs have no squad trace.</p>
+    <div id="squads-content" hidden>
+      <div id="squad-summaries" class="economy-balances"></div>
+      <div id="squad-overview" class="squad-overview" aria-hidden="true"></div>
+      <div class="economy-filters">
+        <label>Squad type <select id="squad-filter"><option value="">All types</option></select></label>
+        <label id="squad-first-filter" hidden><input id="squad-first-only" type="checkbox"> First attack squads only</label>
+        <label><input id="squad-checks" type="checkbox" checked> Show decision checks</label>
+      </div>
+      <div id="squad-events" class="squad-events" role="region" aria-label="Squad event timeline" tabindex="0"></div>
+    </div>
+  </section>
+  <section id="combat" aria-labelledby="combat-title">
+    <h2 id="combat-title">Combat and losses</h2>
+    <p id="combat-empty" hidden>These logs have no combat trace.</p>
+    <div id="combat-content" hidden>
+      <div class="economy-filters combat-clock">
+        <label>Clock <select id="combat-clock">
+          <option value="elapsed">Since first attack order</option>
+          <option value="match">Match clock</option>
+        </select></label>
+        <label><input id="combat-opening-only" type="checkbox"> Opening attack units only</label>
+      </div>
+      <div id="combat-relative" class="economy-cursor">
+        <label>Inspect through <input id="combat-position" type="number" min="0" step="0.01"> s after each first order</label>
+        <input id="combat-time" type="range" min="0" step="0.01" aria-label="Seconds after first attack order">
+      </div>
+      <p id="combat-match-note" hidden>Use Inspect at above to change the shared match clock.</p>
+      <div id="combat-summaries" class="economy-balances"></div>
+      <div id="combat-overview" class="squad-overview" aria-hidden="true"></div>
+      <div class="economy-filters">
+        <label>Combat event <select id="combat-filter">
+          <option value="">All events</option>
+          <option value="contact">Contacts</option>
+          <option value="loss">Losses</option>
+          <option value="retreat">Retreats</option>
+        </select></label>
+        <button id="combat-previous" type="button">Previous event</button>
+        <button id="combat-next" type="button">Next event</button>
+      </div>
+      <div id="combat-events" class="squad-events" role="region" aria-label="Combat event timeline" tabindex="0"></div>
+    </div>
+  </section>
+  <section id="economy" aria-labelledby="economy-title">
+    <h2 id="economy-title">Resources and production</h2>
+    <p id="economy-empty" hidden>These logs have no resource or production trace.</p>
+    <div id="economy-content">
+      <div class="economy-charts">
+        <figure><figcaption>Available funds</figcaption>
+          <canvas id="funds-chart" role="img" aria-label="Cash plus ore value for runs A and B over time"></canvas>
+        </figure>
+        <figure><figcaption>Production paid</figcaption>
+          <canvas id="spend-chart" role="img" aria-label="Cumulative gross production payments for runs A and B over time"></canvas>
+        </figure>
+      </div>
+      <div id="economy-balances" class="economy-balances"></div>
+      <p id="economy-difference" class="economy-difference" hidden></p>
+      <div class="economy-filters">
+        <label>Production queue <select id="queue-filter"><option value="">All queues</option></select></label>
+        <label><input id="different-choices" type="checkbox"> Show different choices</label>
+      </div>
+      <div class="queue-finding">
+        <p id="queue-difference" class="queue-difference"></p>
+        <button type="button" id="jump-to-gap" hidden>Jump to this gap</button>
+      </div>
+      <p id="queue-timing" class="queue-timing"></p>
+      <div id="job-legend" class="job-legend">
+        <span>Queue stages to the cursor</span>
+        <span><i class="job-queued"></i> Queued</span>
+        <span><i class="job-working"></i> In production</span>
+        <span><i class="job-ready"></i> Ready</span>
+        <span><i class="job-funds"></i> Funding wait</span>
+        <span><i class="job-low-power"></i> Sampled low power</span>
+        <span><i class="job-complete"></i> Completed</span>
+        <span><i class="job-cancelled"></i> Cancelled</span>
+      </div>
+      <div id="production-comparison" class="production-comparison"></div>
+    </div>
+  </section>
+</main>
+</html>
