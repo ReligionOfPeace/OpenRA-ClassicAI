@@ -114,11 +114,10 @@ Presets:
 				Condition: named-player, second-condition
 ", "rules.yaml");
 			var info = FieldLoader.Load<CustomDifficultyRulesInfo>(new MiniYaml(null, yaml));
-			Assert.That(info.Presets["classic"].PossibleConditions(), Is.EquivalentTo(new[]
-			{
+			Assert.That(info.Presets["classic"].PossibleConditions(), Is.EquivalentTo([
 				"all-players", "human-player", "bot-player", "human-modifier", "bot-modifier",
 				"turtle-modifier", "named-player", "second-condition",
-			}));
+			]));
 		}
 
 		[Test]
