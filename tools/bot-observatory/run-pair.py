@@ -195,21 +195,36 @@ def print_comparison(a, b, benchmark_limit=None):
             print(f"  {label} {len(formed):>3} formed  {attack}")
     if a.get("combatTimeline") and b.get("combatTimeline"):
         print("Combat after each run's first attack order")
-        for label, match in zip(("A", "B"), (a, b)):
-            attack = min((e["tick"] for e in match["events"] if e["type"] == "attack_order"), default=None)
+        matches = (a, b)
+        attacks = [min((event["tick"] for event in match["events"] if event["type"] == "attack_order"),
+                       default=None) for match in matches]
+        follow_ups = [
+            None if attack is None else
+            (match["observation"]["observedThroughTick"] - attack) * match["setup"]["timestepMs"]
+            for match, attack in zip(matches, attacks)
+        ]
+        common_ms = min(follow_ups) if None not in follow_ups else None
+        if common_ms is not None:
+            print(f"  Common follow-up window: +{common_ms / 1000:.2f} s")
+        else:
+            print("  No common window until both first attack orders are observed.")
+        for label, match, attack, follow_up_ms in zip(("A", "B"), matches, attacks, follow_ups):
             cutoff = match["observation"]["observedThroughTick"]
-            tick_seconds = match["setup"]["timestepMs"] / 1000
+            timestep_ms = match["setup"]["timestepMs"]
+            tick_seconds = timestep_ms / 1000
             if attack is None:
                 print(f"  {label} first attack unobserved through {cutoff * tick_seconds:.2f} s match time")
                 continue
-            combat = [e for e in match["combatTimeline"]["events"] if e["afterOpeningOrder"]]
+            window_ms = common_ms if common_ms is not None else follow_up_ms
+            combat = [event for event in match["combatTimeline"]["events"]
+                      if event["afterOpeningOrder"] and (event["tick"] - attack) * timestep_ms <= window_ms]
             contact = next((e["tick"] for e in combat if e["openingContact"]), None)
             elapsed = "—" if contact is None else f"+{(contact - attack) * tick_seconds:.2f} s"
             losses = [e for e in combat if e["kind"] == "loss"]
             opening_losses = sum(e["openingUnit"] for e in losses)
             retreat_decisions = [e for e in combat if e["kind"] == "retreat_decided"]
             retreat_orders = [e for e in combat if e["kind"] == "retreat_order"]
-            follow_up = (cutoff - attack) * tick_seconds
+            follow_up = window_ms / 1000
             print(f"  {label} opening contact {elapsed}, {len(losses)} losses ({opening_losses} opening), "
                   f"{len(retreat_decisions)} retreat decisions, {len(retreat_orders)} unit orders through +{follow_up:.2f} s")
             retreat = next((e for e in retreat_decisions if e["openingUnit"]), None)

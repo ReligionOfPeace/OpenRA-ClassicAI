@@ -20,6 +20,21 @@ cutoff, rejection of duplicate unit losses, and how the timeline displays a
 retreat decision that issued zero orders. No game assets or match recording
 are required. GitHub's Linux CI runs the same suite.
 
+## Compare the same amount of combat time
+
+The pair runner aligns combat summaries to the first issued attack order in
+each run. When both orders are observed, it counts events only through the
+shorter shared follow-up window. Events at that boundary count. If either
+opening is unobserved, the runner reports that there is no common window
+and gives the individual coverage it has. The JSON exports still contain
+each complete recorded trace.
+
+The comparison checks run with:
+
+```sh
+python3 -m unittest discover -s tools/bot-observatory -p 'test_*.py'
+```
+
 ## Record a cadence pair
 
 On an Observatory checkout the exporter is already integrated. Build directly

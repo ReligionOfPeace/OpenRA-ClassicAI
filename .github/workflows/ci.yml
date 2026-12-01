@@ -28,7 +28,9 @@ jobs:
           node-version: "22"
 
       - name: Test Bot Observatory viewer
-        run: node --test tools/bot-observatory/viewer.test.cjs
+        run: |
+          node --test tools/bot-observatory/viewer.test.cjs
+          python3 -m unittest discover -s tools/bot-observatory -p 'test_*.py'
 
       - name: Install .NET 10.0
         uses: actions/setup-dotnet@v6
