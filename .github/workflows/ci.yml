@@ -47,6 +47,9 @@ jobs:
           sudo apt-get install lua5.1
           make check-scripts
           make TREAT_WARNINGS_AS_ERRORS=true test
+          for mod in ra-classic cnc-classic d2k-classic; do
+            TREAT_WARNINGS_AS_ERRORS=true ./utility.sh "$mod" --check-yaml
+          done
 
   windows:
     name: Windows (.NET 10.0)
