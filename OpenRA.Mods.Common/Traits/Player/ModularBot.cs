@@ -49,6 +49,7 @@ namespace OpenRA.Mods.Common.Traits
 		readonly Queue<Order> orders = [];
 
 		Player player;
+
 		// Agentic Gemini 4 Hydrogen High
 		CustomDifficultyRules difficultyRules;
 
@@ -74,6 +75,7 @@ namespace OpenRA.Mods.Common.Traits
 
 			IsEnabled = true;
 			player = p;
+
 			// Agentic Gemini 4 Hydrogen High
 			difficultyRules = world.WorldActor.TraitOrDefault<CustomDifficultyRules>();
 			tickModules = p.PlayerActor.TraitsImplementing<IBotTick>().ToArray();

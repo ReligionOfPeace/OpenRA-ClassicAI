@@ -62,7 +62,8 @@ namespace OpenRA.Mods.Common.Scripting
 			return rules != null && rules.SetPlayerPreset(player, presetName);
 		}
 
-		[Desc("Returns the effective percentage multiplier (100 = 1.0x) for a modifier key (e.g. 'Firepower', 'Armor', 'Groundspeed', 'Airspeed', 'ROF', 'Cost', 'BuildTime') on a player.")]
+		[Desc("Returns the effective percentage multiplier (100 = 1.0x) for a modifier key " +
+			"(e.g. 'Firepower', 'Armor', 'Groundspeed', 'Airspeed', 'ROF', 'Cost', 'BuildTime') on a player.")]
 		public int GetMultiplier(Player player, string modifierKey)
 		{
 			return rules != null ? rules.GetModifiers(player).GetByKey(modifierKey) : 100;
