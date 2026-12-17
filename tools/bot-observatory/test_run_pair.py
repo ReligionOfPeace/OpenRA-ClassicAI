@@ -1,6 +1,7 @@
 from argparse import Namespace
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
+import json
 import runpy
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,6 +11,7 @@ from unittest.mock import patch
 runner = runpy.run_path(Path(__file__).with_name("run-pair.py"))
 print_comparison = runner["print_comparison"]
 prepare_profile = runner["prepare_profile"]
+main = runner["main"]
 
 
 def match(attack, cutoff, loss=None):
@@ -44,6 +46,30 @@ class CombatComparisonTests(unittest.TestCase):
         self.assertIn("No common window", text)
         self.assertIn("A opening contact —, 1 losses", text)
         self.assertIn("B first attack unobserved through 6.00 s", text)
+
+
+class SavedComparisonTests(unittest.TestCase):
+    def test_saved_logs_are_compared_without_engine_or_content(self):
+        with TemporaryDirectory() as directory:
+            short = match(200, 300, 300)
+            long = match(100, 300, 201)
+            paths = [Path(directory) / name for name in ("a.json", "b.json")]
+            for path, run, interval in zip(paths, (short, long), (2, 4)):
+                run["version"] = 1
+                run["setup"]["botTickInterval"] = interval
+                path.write_text(json.dumps(run), encoding="utf-8")
+
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main(["--compare-logs", *map(str, paths)]), 0)
+            self.assertIn("A observed through tick 300 (6.00 s), tick_limit.", output.getvalue())
+            self.assertIn("Common follow-up window: +2.00 s", output.getvalue())
+
+            errors = io.StringIO()
+            with redirect_stderr(errors), self.assertRaises(SystemExit) as result:
+                main(["--compare-logs", str(paths[0]), str(paths[0])])
+            self.assertEqual(result.exception.code, 1)
+            self.assertIn("different bot intervals", errors.getvalue())
 
 
 class MapProfileTests(unittest.TestCase):

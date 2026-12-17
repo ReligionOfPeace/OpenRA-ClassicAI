@@ -136,6 +136,11 @@ td { font-variant-numeric: tabular-nums; }
 #combat { margin-top: 2rem; border-top: 1px solid #35453e; padding-top: .75rem; }
 .combat-clock { margin: 0 0 .75rem; }
 #combat-relative[hidden] { display: none; }
+.combat-shared-note { margin: 0 0 .75rem; font-size: .9rem; }
+.combat-shared-note:empty { display: none; }
+.combat-cutoff-marker, .combat-cutoff-key { border-left: 2px dashed #b9ead0; }
+.combat-cutoff-marker { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.combat-cutoff-key { display: inline-block; height: .75em; }
 .combat-dot { display: inline-block; width: .46rem; height: .46rem; background: currentColor; }
 #combat-overview .squad-overview-rail .combat-dot { position: absolute; transform: translate(-50%, -50%); }
 .combat-dot-contact { top: 22%; border-radius: 50%; }

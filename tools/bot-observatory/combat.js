@@ -26,6 +26,7 @@ const combatViewer = (() => {
   let stops = [];
   let mixed = false;
   let sharedCutoff = null;
+  let atSharedCutoff = false;
 
   const whole = value => Number.isSafeInteger(value) && value >= 0;
   const label = value => typeof value === 'string' && value.trim().length > 0;
@@ -143,6 +144,17 @@ const combatViewer = (() => {
     if (available) rebuild(true);
   }
 
+  function describeSharedCutoff(covered) {
+    if (covered.length !== models.length)
+      return 'A shared cutoff needs a combat trace and first attack order in both runs.';
+    if (sharedCutoff === null)
+      return '';
+
+    const limiting = covered.filter(model => Math.abs(eventTime(model, model.end) - sharedCutoff) < 1e-7);
+    const source = limiting.length === covered.length ? 'both runs' : 'Run ' + (limiting[0].index ? 'B' : 'A');
+    return 'Shared cutoff: ' + duration(sharedCutoff) + ' after each first attack order, set by ' + source + '.';
+  }
+
   const relative = () => clock.value === 'elapsed';
 
   function eventTime(model, tick) {
@@ -187,12 +199,16 @@ const combatViewer = (() => {
     sharedCutoff = aligned && covered.length === models.length
       ? Math.min(...covered.map(model => eventTime(model, model.end))) : null;
     sharedWindow.disabled = sharedCutoff === null;
+    byId('combat-shared-note').textContent = describeSharedCutoff(covered);
     byId('combat-match-note').hidden = aligned;
     byId('combat-match-note').textContent = 'Use Inspect at above to change the shared match clock.';
     extent = Math.max(.01, ...models.filter(model => model.trace && (!aligned || Number.isFinite(model.anchor)))
       .map(model => eventTime(model, model.end)));
     slider.max = position.max = roundUp(extent);
-    if (resetPosition) slider.value = Math.min(Number(slider.max), 30);
+    if (resetPosition) {
+      atSharedCutoff = false;
+      slider.value = Math.min(Number(slider.max), 30);
+    }
 
     const visible = [];
     const selectedKind = filter.value;
@@ -263,6 +279,10 @@ const combatViewer = (() => {
           point.title = names[event.kind] + ' · ' + duration(time) + ' · ' + squadLabel(model, event);
         }
       }
+      if (sharedCutoff !== null) {
+        const boundary = element(rail, 'span', '', 'combat-cutoff-marker');
+        boundary.style.left = percentage(sharedCutoff);
+      }
       rails.push(element(rail, 'span', '', 'squad-overview-cursor'));
     }
     const legend = element(panel, 'div', '', 'squad-overview-legend');
@@ -270,6 +290,11 @@ const combatViewer = (() => {
       const item = element(legend, 'span');
       element(item, 'i', '', 'combat-dot combat-dot-' + kind);
       item.append(' ' + text);
+    }
+    if (sharedCutoff !== null) {
+      const item = element(legend, 'span');
+      element(item, 'i', '', 'combat-cutoff-key');
+      item.append(' Shared cutoff');
     }
   }
 
@@ -326,9 +351,14 @@ const combatViewer = (() => {
     }
   }
 
+  function inspectTime() {
+    if (!relative()) return matchTime;
+    return atSharedCutoff ? sharedCutoff : Number(slider.value);
+  }
+
   function draw() {
     const aligned = relative();
-    const time = aligned ? Number(slider.value) : matchTime;
+    const time = inspectTime();
     if (aligned) {
       position.value = time.toFixed(2);
       slider.setAttribute('aria-valuetext', duration(time) + ' after first attack order');
@@ -358,6 +388,7 @@ const combatViewer = (() => {
       else economyViewer.selectTime(time);
       return;
     }
+    atSharedCutoff = false;
     const value = marker ? roundUp(time) : time;
     slider.value = Math.max(0, Math.min(Number(slider.max), value)).toFixed(2);
     draw();
@@ -372,17 +403,24 @@ const combatViewer = (() => {
   openingOnly.addEventListener('change', () => rebuild());
   filter.addEventListener('change', () => rebuild());
   sharedWindow.addEventListener('click', () => {
-    if (sharedCutoff !== null) seek(sharedCutoff, true);
+    if (sharedCutoff === null) return;
+    // The slider displays hundredths, but combat events use the recorded boundary.
+    slider.value = sharedCutoff.toFixed(2);
+    atSharedCutoff = true;
+    draw();
   });
-  slider.addEventListener('input', draw);
+  slider.addEventListener('input', () => {
+    atSharedCutoff = false;
+    draw();
+  });
   position.addEventListener('change', () => seek(Number.isFinite(position.valueAsNumber) ? position.valueAsNumber : Number(slider.value)));
   previous.addEventListener('click', () => {
-    const time = relative() ? Number(slider.value) : matchTime;
+    const time = inspectTime();
     const stop = stops.findLast(value => value < time - 1e-7);
     if (stop !== undefined) seek(stop, true);
   });
   next.addEventListener('click', () => {
-    const time = relative() ? Number(slider.value) : matchTime;
+    const time = inspectTime();
     const stop = stops.find(value => value > time + 1e-7);
     if (stop !== undefined) seek(stop, true);
   });

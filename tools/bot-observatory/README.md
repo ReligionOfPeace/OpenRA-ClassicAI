@@ -30,7 +30,9 @@ opening is unobserved, the runner reports that there is no common window
 and gives the individual coverage it has. The JSON exports still contain
 each complete recorded trace. In the browser viewer, choose **Since first
 attack order** and click **Jump to shared cutoff** to inspect the same
-window. The slider can still show a longer individual trace.
+window. The viewer labels the shared duration and the run that sets it,
+and marks the cutoff on the combat overview. The slider can still show a
+longer individual trace.
 
 The simulated examples open with the cursor at 28.00 seconds, which is the
 full recorded follow-up for Run A. [Before clicking the button](screenshots/before-cutoff.jpg)
@@ -38,6 +40,16 @@ full recorded follow-up for Run A. [Before clicking the button](screenshots/befo
 After clicking **Jump to shared cutoff**, the cursor moves to 19.60 seconds.
 Both runs have observations through that point after their respective first
 attack orders. [After clicking the button](screenshots/shared-cutoff.jpg)
+
+Recompute the runner's comparison from two saved logs without launching OpenRA:
+
+```sh
+python3 tools/bot-observatory/run-pair.py --compare-logs path/to/a.json path/to/b.json
+```
+
+Use logs with recorded observation endpoints, different bot intervals, and
+matching control settings. The command reports each endpoint before the
+comparison.
 
 The comparison checks run with:
 

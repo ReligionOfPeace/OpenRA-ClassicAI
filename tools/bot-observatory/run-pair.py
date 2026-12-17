@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -256,8 +257,44 @@ def print_comparison(a, b, benchmark_limit=None):
     return stopped_as_planned
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def compare_logs(argv):
+    parser = argparse.ArgumentParser(description="Compare two saved Bot Observatory match logs.")
+    parser.add_argument("--compare-logs", type=Path, nargs=2, required=True, metavar=("A.json", "B.json"))
+    args = parser.parse_args(argv)
+    matches = []
+    for path in args.compare_logs:
+        try:
+            match = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(match, dict) or match.get("version") != 1:
+                raise ValueError("expected a version 1 Bot Observatory match log")
+            if not isinstance(match.get("observation"), dict):
+                raise ValueError("no observation endpoint recorded")
+            matches.append(match)
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"{path}: {error}\n")
+
+    try:
+        if matches[0]["setup"]["botTickInterval"] == matches[1]["setup"]["botTickInterval"]:
+            raise ValueError("Provide two logs recorded at different bot intervals.")
+        for label, match in zip(("A", "B"), matches):
+            observation = match["observation"]
+            tick = observation["observedThroughTick"]
+            seconds = tick * match["setup"]["timestepMs"] / 1000
+            print(f"{label} observed through tick {tick} ({seconds:.2f} s), {observation['stopReason']}.")
+        return 0 if print_comparison(*matches) else 1
+    except (KeyError, IndexError, TypeError, RuntimeError, ValueError) as error:
+        parser.exit(1, f"Could not compare the logs: {error}\n")
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if "--compare-logs" in argv:
+        return compare_logs(argv)
+
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="To compare saved matches without running OpenRA, use --compare-logs A.json B.json.",
+    )
     parser.add_argument("engine", type=Path, help="Path to the built OpenRA-ClassicAI checkout")
     parser.add_argument("--content", type=Path, required=True, help="OpenRA Content directory containing ra/v2")
     parser.add_argument("--output", type=Path, required=True, help="Parent directory for the two runs")
@@ -274,7 +311,7 @@ def main():
                         help="Stop at this simulation tick. Defaults to 12000 for the benchmark and zero for Blitz.")
     parser.add_argument("--dotnet", default="dotnet", help="Path to the .NET executable")
     parser.add_argument("--platform", help="Optional OpenRA platform assembly name")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.benchmark and (args.map or args.opponent):
         parser.error("The fixed benchmark has its own map and opponent.")
     if args.map and not re.fullmatch(r"[a-z0-9-]+\.oramap", args.map):

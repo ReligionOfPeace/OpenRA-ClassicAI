@@ -129,6 +129,7 @@ test('jump to shared cutoff excludes combat after the shorter run ends', async (
   assert.equal(ui.byId('error').contents, '');
   const button = ui.byId('combat-shared-window');
   assert.equal(button.disabled, false);
+  assert.match(ui.byId('combat-shared-note').contents, /28\.00 s.*set by Run A/);
   button.listeners.get('click')();
   assert.equal(ui.byId('combat-time').value, '28.00');
   const [shortRun, longRun] = ui.byId('combat-summaries').children;
@@ -143,4 +144,65 @@ test('jump to shared cutoff is disabled when one run has no opening trace', asyn
   await ui.load(run, 'b');
   assert.equal(ui.byId('error').contents, '');
   assert.equal(ui.byId('combat-shared-window').disabled, true);
+  assert.match(ui.byId('combat-shared-note').contents, /needs a combat trace and first attack order in both runs/);
+});
+
+test('shared cutoff identifies a tie and updates when a run is replaced', async () => {
+  const ui = viewer();
+  const run = ui.sample();
+  await ui.load(run, 'a');
+  await ui.load(run, 'b');
+  const note = ui.byId('combat-shared-note');
+  assert.match(note.contents, /28\.00 s.*set by both runs/);
+
+  delete run.economy;
+  run.observation.observedThroughTick -= 100;
+  await ui.load(run, 'b');
+  assert.equal(ui.byId('error').contents, '');
+  assert.match(note.contents, /24\.00 s.*set by Run B/);
+  ui.byId('combat-shared-window').listeners.get('click')();
+  assert.equal(ui.byId('combat-time').value, '24.00');
+});
+
+test('stock Blitz cutoff matches the shorter recorded follow-up', async () => {
+  const ui = viewer();
+  const runs = [2, 4].map(interval => JSON.parse(fs.readFileSync(
+    path.join(__dirname, 'combat-runs', 'blitz-seed42-interval' + interval + '.json'), 'utf8')));
+  await ui.load(runs[0], 'a');
+  await ui.load(runs[1], 'b');
+  assert.equal(ui.byId('error').contents, '');
+
+  const [a, b] = runs.map(run => {
+    const opening = run.events.find(event => event.type === 'attack_order');
+    return (run.observation.observedThroughTick - opening.tick) * run.setup.timestepMs;
+  });
+  const shared = (Math.min(a, b) / 1000).toFixed(2);
+  assert.ok(ui.byId('combat-shared-note').contents.includes(shared + ' s'));
+  ui.byId('combat-shared-window').listeners.get('click')();
+  assert.equal(ui.byId('combat-position').value, shared);
+});
+
+test('shared cutoff uses the exact observation tick before rounding its display', async () => {
+  const ui = viewer();
+  const short = ui.sample();
+  const long = ui.sample();
+  short.setup.timestepMs = long.setup.timestepMs = 3;
+  short.observation.observedThroughTick = 2501;
+  long.observation.observedThroughTick = 2600;
+  short.combatTimeline.events.at(-1).tick = 2501;
+  long.combatTimeline.events.at(-1).tick = 2502;
+  await ui.load(short, 'a');
+  await ui.load(long, 'b');
+  assert.equal(ui.byId('error').contents, '');
+
+  ui.byId('combat-shared-window').listeners.get('click')();
+  assert.equal(ui.byId('combat-position').value, '2.10');
+  const [shortRun, longRun] = ui.byId('combat-summaries').children;
+  assert.match(shortRun.contents, /1 tracked loss /);
+  assert.match(longRun.contents, /0 tracked losses /);
+
+  const slider = ui.byId('combat-time');
+  slider.value = '2.11';
+  slider.listeners.get('input')();
+  assert.match(ui.byId('combat-summaries').children[1].contents, /1 tracked loss /);
 });
