@@ -110,6 +110,13 @@ stream with each other. The runner checks the exported `setup.botRandomSeed`
 in both matches. Keep this option consistent across repeats. The fixed
 benchmark already uses the isolated stream.
 
+For long recordings, set `OPENRA_OBSERVATORY_CHECKPOINT_TICKS` to request
+fewer intermediate JSON checkpoints. For example, `250` writes a checkpoint
+at the first economy sample at least 250 ticks after the last write. The
+default is 25 ticks. Milestones and graceful stops still write immediately,
+and economy sampling and final log contents use the original cadence. If the
+client is killed, a sparser schedule may leave an older partial checkpoint.
+
 ## Compare on another stock map
 
 Build the OpenRA utility alongside the skirmish client. Choose a bundled
@@ -127,6 +134,34 @@ python3 tools/bot-observatory/run-pair.py . \
 The runner asks OpenRA for the selected map's UID and checks the exported
 map and opponent in both logs. Use an appropriate map if selecting a naval
 opponent. The fixed-opponent benchmark below keeps its own map and opponent.
+
+## Record a matrix of stock-map pairs
+
+Use `--maps`, `--seeds`, or both to record a pair for each map and seed
+combination. Each pair uses the same opponent and tick limit. The matrix
+default is 12,000 ticks per match.
+
+```sh
+python3 tools/bot-observatory/run-pair.py . \
+  --content "$HOME/Library/Application Support/OpenRA/Content" \
+  --output ./observatory-runs --maps warwind.oramap blitz.oramap \
+  --seeds 42 43 --intervals 2 4 --opponent normal --isolate-bot-random \
+  --max-ticks 13500
+```
+
+The runner writes each pair into its own directory under a fresh `matrix-*`
+folder. The `viewer` subfolder contains only the comparison summary and
+match logs. Its `summary.json` updates after every pair and records the build
+hashes, run endpoints, first attack times, shared cutoff, and log locations.
+In the browser viewer, choose the `viewer` subfolder and select a recorded pair
+to open both logs together.
+
+A completed pair may still have a null cutoff if either first attack was
+unobserved. A failed pair leaves its logs in place, and the remaining pairs
+still run. Add `--retry-timeout` with a value greater than `--timeout` to
+retry once when a log records a wall-clock timeout. The runner keeps the
+original attempt and records its endpoints in the summary. The command exits
+nonzero if any pair still fails or stops unexpectedly.
 
 ## Run the fixed-opponent benchmark
 

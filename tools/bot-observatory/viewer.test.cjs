@@ -206,3 +206,88 @@ test('shared cutoff uses the exact observation tick before rounding its display'
   slider.listeners.get('input')();
   assert.match(ui.byId('combat-summaries').children[1].contents, /1 tracked loss /);
 });
+
+function matrixFile(relativePath, content) {
+  return {
+    name: relativePath.split('/').at(-1),
+    webkitRelativePath: 'matrix-test/' + relativePath,
+    text: async () => JSON.stringify(content),
+  };
+}
+
+test('matrix picker loads both logs and excludes missing and incomplete entries', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const summary = {
+    version: 1,
+    pairs: [
+      {status: 'running', map: 'warwind.oramap', seed: 41},
+      {status: 'completed', map: 'warwind.oramap', seed: 42, commonFollowUpMs: 22480, runs: [{log: 'p/a.json', interval: 2}, {log: 'p/b.json', interval: 4}]},
+      {status: 'completed', map: 'warwind.oramap', seed: 43, runs: [{log: 'q/a.json'}, {log: 'q/b.json'}]},
+    ],
+  };
+  const run = ui.sample();
+  folder.files = [
+    matrixFile('summary.json', summary),
+    matrixFile('p/a.json', run),
+    matrixFile('p/b.json', {...run, label: 'Matrix Run B', setup: {...run.setup, botTickInterval: 4}}),
+    matrixFile('q/a.json', run),
+  ];
+  await folder.listeners.get('change')();
+  assert.equal(ui.byId('matrix-picker').hidden, false);
+  assert.equal(selector.children.length, 2);
+  assert.match(selector.contents, /warwind · seed 42 · 22\.48 s shared cutoff/);
+
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('status').contents, /Two imported runs/);
+  assert.match(ui.byId('comparison').contents, /Matrix Run B/);
+  assert.equal(ui.byId('matrix-status').contents, 'Loaded a.json and b.json.');
+});
+
+test('matrix import leaves the previous comparison intact when one log is invalid', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  folder.files = [
+    matrixFile('summary.json', {version: 1, pairs: [
+      {status: 'completed', map: 'blitz.oramap', seed: 42, runs: [{log: 'a.json'}, {log: 'b.json'}]},
+    ]}),
+    matrixFile('a.json', ui.sample()),
+    matrixFile('b.json', {version: 99}),
+  ];
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('status').contents, /Simulated example data/);
+  assert.match(ui.byId('matrix-status').contents, /previous comparison is still shown/);
+});
+
+test('a manual import takes precedence over a pending matrix selection', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const sample = ui.sample();
+  let finish;
+  folder.files = [
+    matrixFile('summary.json', {version: 1, pairs: [
+      {status: 'completed', map: 'blitz.oramap', seed: 42, runs: [
+        {log: 'a.json', interval: 2}, {log: 'b.json', interval: 4},
+      ]},
+    ]}),
+    matrixFile('a.json', {...sample, label: 'Pending matrix A'}),
+    {
+      ...matrixFile('b.json', null),
+      text: () => new Promise(resolve => { finish = resolve; }),
+    },
+  ];
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  const pending = selector.listeners.get('change')();
+  await ui.load({...sample, label: 'Manual Run A'});
+  finish(JSON.stringify({...sample, setup: {...sample.setup, botTickInterval: 4}, label: 'Pending matrix B'}));
+  await pending;
+  assert.match(ui.byId('comparison').contents, /Manual Run A/);
+  assert.doesNotMatch(ui.byId('comparison').contents, /Pending matrix/);
+});

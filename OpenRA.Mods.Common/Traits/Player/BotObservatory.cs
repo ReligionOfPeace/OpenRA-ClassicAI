@@ -53,6 +53,7 @@ namespace OpenRA.Mods.Common.Traits
 		readonly int selectedSpawn;
 		readonly int? tickIntervalOverride;
 		readonly int tickLimit;
+		readonly int checkpointInterval = BotProductionTrace.SampleInterval;
 		readonly bool autoStop;
 
 		Player bot;
@@ -62,7 +63,9 @@ namespace OpenRA.Mods.Common.Traits
 		string path;
 		bool started;
 		bool exportFailed;
-		int? savedMilestones;
+		int? sampledMilestones;
+		int lastSampleTick;
+		int checkpointsWritten;
 		int squadAttackSequence;
 		Observation observation;
 
@@ -78,6 +81,10 @@ namespace OpenRA.Mods.Common.Traits
 			if (!string.IsNullOrWhiteSpace(outputDirectory) && selectedSpawn > 0 &&
 				int.TryParse(Environment.GetEnvironmentVariable("OPENRA_OBSERVATORY_INTERVAL"), out var interval) && interval > 0)
 				tickIntervalOverride = interval;
+
+			if (int.TryParse(Environment.GetEnvironmentVariable("OPENRA_OBSERVATORY_CHECKPOINT_TICKS"), out var checkpointTicks) &&
+				checkpointTicks >= BotProductionTrace.SampleInterval)
+				checkpointInterval = checkpointTicks;
 
 			autoStop = selectedSpawn > 0 && Environment.GetEnvironmentVariable("OPENRA_OBSERVATORY_AUTOSTOP") == "1";
 			if (autoStop && int.TryParse(Environment.GetEnvironmentVariable("OPENRA_OBSERVATORY_MAX_TICKS"), out var limit) && limit > 0)
@@ -122,9 +129,12 @@ namespace OpenRA.Mods.Common.Traits
 				Finish("tick_limit");
 			else if (autoStop && tickLimit == 0 && events.Count == 4)
 				Finish("milestones_complete");
-			else if (events.Count != savedMilestones ||
-				world.WorldTick - observation.ObservedThroughTick >= BotProductionTrace.SampleInterval)
-				Save();
+			else
+			{
+				var milestone = events.Count != sampledMilestones;
+				if (milestone || world.WorldTick - lastSampleTick >= BotProductionTrace.SampleInterval)
+					Save(checkpoint: milestone || world.WorldTick - observation.ObservedThroughTick >= checkpointInterval);
+			}
 		}
 
 		void GameOver()
@@ -150,6 +160,7 @@ namespace OpenRA.Mods.Common.Traits
 			world.GameOver -= GameOver;
 			Game.OnQuit -= OnQuit;
 			Save(reason);
+			Log.Write("debug", $"Bot Observatory wrote {checkpointsWritten} checkpoints through tick {observation.ObservedThroughTick} ({reason}).");
 			if (autoStop)
 				Game.Exit();
 		}
@@ -381,15 +392,21 @@ namespace OpenRA.Mods.Common.Traits
 			events.Add(new Milestone(type, world.WorldTick));
 		}
 
-		void Save(string reason = "in_progress")
+		void Save(string reason = "in_progress", bool checkpoint = true)
 		{
-			observation = new Observation(world.WorldTick, reason, true, tickLimit > 0 ? tickLimit : null);
+			if (checkpoint)
+				observation = new Observation(world.WorldTick, reason, true, tickLimit > 0 ? tickLimit : null);
 			if (exportFailed)
 				return;
 
 			try
 			{
 				SampleEconomy();
+				lastSampleTick = world.WorldTick;
+				sampledMilestones = events.Count;
+				if (!checkpoint)
+					return;
+
 				Directory.CreateDirectory(outputDirectory);
 				var ledger = resources == null ? null : new EconomyTrace(BotProductionTrace.SampleInterval, economy, production);
 				var data = new MatchLog(1, $"{bot.BotType} · spawn {setup.Spawn} · interval {setup.BotTickInterval}", setup, events, observation, ledger,
@@ -399,7 +416,7 @@ namespace OpenRA.Mods.Common.Traits
 					JsonSerializer.Serialize(stream, data, JsonOptions);
 
 				File.Move(temporaryPath, path, true);
-				savedMilestones = events.Count;
+				checkpointsWritten++;
 			}
 			catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
 			{

@@ -94,3 +94,85 @@ class MapProfileTests(unittest.TestCase):
             self.assertIn("\t\tturtle: Multi1", profile.settings)
             self.assertEqual(profile.opponent, "turtle/russia/2")
             self.assertEqual(profile.map_uid, map_uid)
+
+
+class MatrixTests(unittest.TestCase):
+    def test_matrix_saves_each_pair_and_continues_after_failure(self):
+        runner_matrix = runner["run_matrix"]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "bin" / "OpenRA.Game.dll"
+            binary.parent.mkdir()
+            binary.write_bytes(b"test engine")
+            args = Namespace(
+                engine=root, output=root, seeds=[42, 43], seed=42,
+                maps=["blitz.oramap", "warwind.oramap"], map=None,
+                intervals=[2, 4], max_ticks=300, timeout=120, opponent="normal",
+                benchmark=False, isolate_bot_random=True, platform=None, retry_timeout=None,
+            )
+
+            def run_case(pair, session):
+                if pair.map == "blitz.oramap" and pair.seed == 42:
+                    raise RuntimeError("test failure")
+                first = match(100, 300)
+                second = match(None if pair.map == "blitz.oramap" else 200, 300)
+                for interval, run in zip(args.intervals, (first, second)):
+                    run["setup"]["mapUid"] = "a" * 40
+                    folder = session / f"interval-{interval}"
+                    folder.mkdir()
+                    (folder / "match-test.json").write_text(json.dumps(run), encoding="utf-8")
+                return True, (first, second)
+
+            with patch.dict(runner_matrix.__globals__, {"run_session": run_case}), \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(runner_matrix(args), 1)
+
+            manifest, = root.glob("matrix-*/viewer/summary.json")
+            summary = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertIn("OpenRA.Game.dll", summary["buildSha256"])
+            failed, no_attack, first, second = summary["pairs"]
+            self.assertEqual(failed["status"], "failed")
+            self.assertIn("test failure", failed["error"])
+            self.assertEqual(no_attack["status"], "completed")
+            self.assertIsNone(no_attack["commonFollowUpMs"])
+            self.assertIsNone(no_attack["runs"][1]["firstAttackMs"])
+            self.assertEqual([entry["seed"] for entry in (first, second)], [42, 43])
+            self.assertEqual(first["commonFollowUpMs"], 2000)
+            self.assertTrue((manifest.parent / first["runs"][0]["log"]).is_file())
+
+
+    def test_matrix_retries_a_recorded_timeout_and_keeps_the_first_attempt(self):
+        runner_matrix = runner["run_matrix"]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = Namespace(
+                engine=root, output=root, seeds=[42], seed=42, maps=None, map="warwind.oramap",
+                intervals=[2, 4], max_ticks=300, timeout=120, retry_timeout=200,
+                opponent="normal", benchmark=False, isolate_bot_random=True, platform=None,
+            )
+            calls = []
+
+            def run_case(pair, session):
+                calls.append(pair.timeout)
+                first = match(100, 300)
+                second = match(200, 290 if pair.timeout == 120 else 300)
+                if pair.timeout == 120:
+                    second["observation"]["stopReason"] = "wall_timeout"
+                for interval, run in zip(args.intervals, (first, second)):
+                    run["setup"]["mapUid"] = "a" * 40
+                    folder = session / f"interval-{interval}"
+                    folder.mkdir()
+                    (folder / "match-test.json").write_text(json.dumps(run), encoding="utf-8")
+                return pair.timeout == 200, (first, second)
+
+            with patch.dict(runner_matrix.__globals__, {"run_session": run_case}), redirect_stdout(io.StringIO()):
+                self.assertEqual(runner_matrix(args), 0)
+
+            manifest, = root.glob("matrix-*/viewer/summary.json")
+            result, = json.loads(manifest.read_text(encoding="utf-8"))["pairs"]
+            self.assertEqual(calls, [120, 200])
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["firstAttempt"]["observations"][1]["stopReason"], "wall_timeout")
+            self.assertEqual(result["commonFollowUpMs"], 2000)
+            self.assertTrue((manifest.parents[1] / "pair-001/interval-4/match-test.json").is_file())
+            self.assertTrue((manifest.parents[1] / "pair-001/retry/interval-4/match-test.json").is_file())

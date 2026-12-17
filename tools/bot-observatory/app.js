@@ -161,10 +161,16 @@ const status = document.querySelector('#status');
 const error = document.querySelector('#error');
 const tracks = document.querySelector('#tracks');
 const comparison = document.querySelector('#comparison');
+const matrixFolder = document.querySelector('#matrix-folder');
+const matrixPicker = document.querySelector('#matrix-picker');
+const matrixPair = document.querySelector('#matrix-pair');
+const matrixStatus = document.querySelector('#matrix-status');
 const runs = [...samples];
 let usingExample = [true, true];
 const loadVersions = [0, 0];
 const loadErrors = ['', ''];
+let matrixVersion = 0;
+let matrixPairs = [];
 
 function renderTracks() {
   const eventTimes = runs.map(run => milestones.map(([type]) => elapsedSeconds(run, type)));
@@ -279,6 +285,8 @@ inputs.forEach((input, index) => {
   input.addEventListener('change', async () => {
     const file = input.files[0];
     if (!file) return;
+    if (matrixPair.value) matrixStatus.textContent = '';
+    matrixPair.value = '';
     const version = ++loadVersions[index];
     try {
       const run = validateRun(JSON.parse(await file.text()));
@@ -296,7 +304,82 @@ inputs.forEach((input, index) => {
   });
 });
 
+matrixFolder.addEventListener('change', async () => {
+  const version = ++matrixVersion;
+  matrixPairs = [];
+  matrixPicker.hidden = true;
+  matrixStatus.textContent = '';
+  const files = new Map([...matrixFolder.files].map(file => [
+    file.webkitRelativePath.slice(file.webkitRelativePath.indexOf('/') + 1), file,
+  ]));
+  if (!files.size) return;
+
+  try {
+    const manifest = files.get('summary.json');
+    if (!manifest) throw new Error('Choose the matrix folder that contains summary.json.');
+    const summary = JSON.parse(await manifest.text());
+    if (summary?.version !== 1 || !Array.isArray(summary.pairs))
+      throw new Error('Expected a version 1 matrix summary.');
+    if (version !== matrixVersion) return;
+
+    matrixPair.replaceChildren();
+    cell(matrixPair, 'option', 'Choose a pair').value = '';
+    for (const entry of summary.pairs) {
+      if (entry?.status !== 'completed' || typeof entry.map !== 'string' || !Number.isSafeInteger(entry.seed) ||
+          !Array.isArray(entry.runs) || entry.runs.length !== 2)
+        continue;
+      const pairFiles = Array.from(entry.runs, run => files.get(run?.log));
+      if (!pairFiles.every(Boolean)) continue;
+      const cutoff = Number.isSafeInteger(entry.commonFollowUpMs) && entry.commonFollowUpMs >= 0
+        ? (entry.commonFollowUpMs / 1000).toFixed(2) + ' s shared cutoff' : 'No shared cutoff';
+      const label = entry.map.replace(/\.oramap$/, '') + ' · seed ' + entry.seed + ' · ' + cutoff;
+      cell(matrixPair, 'option', label).value = String(matrixPairs.length);
+      matrixPairs.push({entry, files: pairFiles});
+    }
+    matrixPair.value = '';
+    matrixPicker.hidden = !matrixPairs.length;
+    matrixStatus.textContent = matrixPairs.length
+      ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
+      : 'This folder has no completed pairs with both logs.';
+  } catch (failure) {
+    if (version === matrixVersion) matrixStatus.textContent = failure.message;
+  }
+});
+
+matrixPair.addEventListener('change', async () => {
+  if (!matrixPair.value) return;
+  const pair = matrixPairs[Number(matrixPair.value)];
+  if (!pair) return;
+  const {entry, files} = pair;
+  const versions = loadVersions.map((_, index) => ++loadVersions[index]);
+  const version = matrixVersion;
+  const isCurrent = () => version === matrixVersion && versions.every((value, index) => value === loadVersions[index]);
+
+  try {
+    const loaded = await Promise.all(files.map(async file => validateRun(JSON.parse(await file.text()))));
+    if (!isCurrent()) return;
+    if (loaded.some((run, index) => run.setup.seed !== entry.seed ||
+        run.setup.mapUid !== entry.runs[index].mapUid || run.setup.botTickInterval !== entry.runs[index].interval))
+      throw new Error('The logs do not match the matrix seed, map, or bot intervals.');
+    for (const [index, run] of loaded.entries()) {
+      runs[index] = run;
+      inputs[index].value = '';
+      loadErrors[index] = '';
+    }
+    usingExample = [false, false];
+    matrixStatus.textContent = 'Loaded ' + files.map(file => file.name).join(' and ') + '.';
+    render();
+  } catch (failure) {
+    if (isCurrent()) {
+      matrixPair.value = '';
+      matrixStatus.textContent = 'Could not load the pair. ' + failure.message + ' The previous comparison is still shown.';
+    }
+  }
+});
+
 document.querySelector('#reset').addEventListener('click', () => {
+  if (matrixPair.value) matrixStatus.textContent = '';
+  matrixPair.value = '';
   inputs.forEach((input, index) => {
     ++loadVersions[index];
     input.value = '';

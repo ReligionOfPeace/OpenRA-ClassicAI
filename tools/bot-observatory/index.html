@@ -16,6 +16,11 @@
     <label>Run B <input id="run-b" type="file" accept=".json,application/json"></label>
     <button id="reset" type="button">Load example runs</button>
   </div>
+  <div class="controls matrix-controls">
+    <label>Matrix folder <input id="matrix-folder" type="file" webkitdirectory></label>
+    <label id="matrix-picker" hidden>Recorded pair <select id="matrix-pair"></select></label>
+  </div>
+  <p id="matrix-status" role="status"></p>
   <p id="status" role="status"></p>
   <p id="error" role="alert"></p>
   <section aria-labelledby="timeline">

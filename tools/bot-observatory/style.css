@@ -10,6 +10,10 @@ h1 { margin: 0; font-size: clamp(2rem, 6vw, 3.8rem); letter-spacing: -.045em; }
 p { color: #b5c7be; }
 .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; margin: 2rem 0 1rem; }
 .controls label { display: grid; gap: .35rem; }
+.controls label[hidden] { display: none; }
+.matrix-controls { margin-top: 0; }
+#matrix-pair { max-width: 100%; font: inherit; }
+#matrix-status:empty { display: none; }
 input, button { max-width: 100%; font: inherit; }
 button { background: #b9ead0; color: #102319; border: 0; border-radius: .35rem; padding: .55rem .8rem; cursor: pointer; }
 #error { color: #ffb8ac; }

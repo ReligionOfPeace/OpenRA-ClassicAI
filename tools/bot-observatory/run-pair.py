@@ -3,6 +3,7 @@
 
 import argparse
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 import re
@@ -160,6 +161,20 @@ def run_match(args, session, interval, profile):
     return match
 
 
+def combat_window(matches):
+    attacks = [
+        min((event["tick"] for event in match["events"] if event["type"] == "attack_order"), default=None)
+        for match in matches
+    ]
+    follow_ups = [
+        None if attack is None else
+        (match["observation"]["observedThroughTick"] - attack) * match["setup"]["timestepMs"]
+        for match, attack in zip(matches, attacks)
+    ]
+    common_ms = min(follow_ups) if None not in follow_ups and all(match.get("combatTimeline") for match in matches) else None
+    return attacks, follow_ups, common_ms
+
+
 def print_comparison(a, b, benchmark_limit=None):
     controls = [
         ({k: v for k, v in match["setup"].items() if k != "botTickInterval"},
@@ -217,14 +232,7 @@ def print_comparison(a, b, benchmark_limit=None):
     if a.get("combatTimeline") and b.get("combatTimeline"):
         print("Combat after each run's first attack order")
         matches = (a, b)
-        attacks = [min((event["tick"] for event in match["events"] if event["type"] == "attack_order"),
-                       default=None) for match in matches]
-        follow_ups = [
-            None if attack is None else
-            (match["observation"]["observedThroughTick"] - attack) * match["setup"]["timestepMs"]
-            for match, attack in zip(matches, attacks)
-        ]
-        common_ms = min(follow_ups) if None not in follow_ups else None
+        attacks, follow_ups, common_ms = combat_window(matches)
         if common_ms is not None:
             print(f"  Common follow-up window: +{common_ms / 1000:.2f} s")
         else:
@@ -286,6 +294,104 @@ def compare_logs(argv):
         parser.exit(1, f"Could not compare the logs: {error}\n")
 
 
+def run_session(args, session):
+    profile = prepare_profile(args, session)
+    matches = tuple(run_match(args, session, interval, profile) for interval in args.intervals)
+    benchmark_limit = args.max_ticks if args.benchmark else None
+    return print_comparison(*matches, benchmark_limit), matches
+
+
+def write_matrix_summary(viewer, summary):
+    temporary = viewer / "summary.json.tmp"
+    temporary.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(viewer / "summary.json")
+
+
+def run_matrix(args):
+    root = Path(tempfile.mkdtemp(prefix="matrix-", dir=args.output.resolve()))
+    viewer = root / "viewer"
+    viewer.mkdir()
+    print(f"Matrix output: {root}", flush=True)
+    launches = [
+        (map_name, seed) for map_name in (args.maps or [args.map])
+        for seed in (args.seeds or [args.seed])
+    ]
+    summary = {
+        "version": 1,
+        "buildSha256": {
+            name: hashlib.sha256((args.engine / "bin" / name).read_bytes()).hexdigest()
+            for name in ("OpenRA.dll", "OpenRA.Game.dll", "OpenRA.Mods.Common.dll", "OpenRA.Mods.Cnc.dll",
+                         "OpenRA.Utility.dll", f"OpenRA.Platforms.{args.platform or 'Default'}.dll")
+            if (args.engine / "bin" / name).is_file()
+        },
+        "intervals": args.intervals, "maxTicks": args.max_ticks, "timeoutSeconds": args.timeout,
+        "retryTimeoutSeconds": args.retry_timeout,
+        "opponent": "observatory-fixed" if args.benchmark else args.opponent or "normal",
+        "isolatedBotRandom": args.benchmark or args.isolate_bot_random,
+        "pairs": [
+            {"map": map_name or (MAP_NAME if args.benchmark else "blitz.oramap"),
+             "seed": seed, "directory": f"pair-{index:03}", "status": "pending"}
+            for index, (map_name, seed) in enumerate(launches, 1)
+        ],
+    }
+    write_matrix_summary(viewer, summary)
+    for entry, (map_name, seed) in zip(summary["pairs"], launches):
+        session = root / entry["directory"]
+        session.mkdir()
+        entry["status"] = "running"
+        write_matrix_summary(viewer, summary)
+        print(f"Recording {entry['map']} with seed {seed}.", flush=True)
+        pair_args = argparse.Namespace(**(vars(args) | {"map": map_name, "seed": seed}))
+        try:
+            passed, matches = run_session(pair_args, session)
+            if args.retry_timeout and any(match["observation"]["stopReason"] == "wall_timeout" for match in matches):
+                entry["firstAttempt"] = {
+                    "directory": entry["directory"],
+                    "observations": [match["observation"] for match in matches],
+                }
+                session = session / "retry"
+                session.mkdir()
+                write_matrix_summary(viewer, summary)
+                print(f"Retrying {entry['map']} seed {seed} with a {args.retry_timeout}s timeout.", flush=True)
+                pair_args.timeout = args.retry_timeout
+                passed, matches = run_session(pair_args, session)
+            attacks, _, common_ms = combat_window(matches)
+            entry["status"] = "completed" if passed else "incomplete"
+            entry["commonFollowUpMs"] = common_ms
+            entry["runs"] = [
+                {
+                    "interval": interval, "firstAttackTick": attack,
+                    "firstAttackMs": None if attack is None else attack * match["setup"]["timestepMs"],
+                    "observation": match["observation"], "mapUid": match["setup"]["mapUid"],
+                    "log": f"{entry['directory']}/interval-{interval}.json",
+                }
+                for interval, attack, match in zip(args.intervals, attacks, matches)
+            ]
+            for run in entry["runs"]:
+                source, = (session / f"interval-{run['interval']}").glob("match-*.json")
+                destination = viewer / run["log"]
+                destination.parent.mkdir(exist_ok=True)
+                shutil.copyfile(source, destination)
+                run["sha256"] = hashlib.sha256(destination.read_bytes()).hexdigest()
+        except KeyboardInterrupt:
+            entry["status"] = "interrupted"
+            write_matrix_summary(viewer, summary)
+            print(f"Matrix interrupted. See {viewer / 'summary.json'}.", file=sys.stderr)
+            return 130
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            entry["status"] = "failed"
+            entry["error"] = str(error)
+            print(f"{entry['map']} seed {seed}: {error}", file=sys.stderr, flush=True)
+        write_matrix_summary(viewer, summary)
+    completed = sum(entry["status"] == "completed" for entry in summary["pairs"])
+    comparable = sum(
+        entry["status"] == "completed" and entry["commonFollowUpMs"] is not None for entry in summary["pairs"]
+    )
+    print(f"{completed}/{len(launches)} pairs completed, {comparable} with a shared cutoff. "
+          f"See {viewer / 'summary.json'}.")
+    return 0 if completed == len(launches) else 1
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if "--compare-logs" in argv:
@@ -298,26 +404,35 @@ def main(argv=None):
     parser.add_argument("engine", type=Path, help="Path to the built OpenRA-ClassicAI checkout")
     parser.add_argument("--content", type=Path, required=True, help="OpenRA Content directory containing ra/v2")
     parser.add_argument("--output", type=Path, required=True, help="Parent directory for the two runs")
-    parser.add_argument("--seed", type=int, default=42)
+    seeds = parser.add_mutually_exclusive_group()
+    seeds.add_argument("--seed", type=int, default=42)
+    seeds.add_argument("--seeds", nargs="+", type=int, metavar="SEED", help="Record a pair for each listed seed")
     parser.add_argument("--intervals", nargs=2, type=int, default=[2, 4], metavar=("A", "B"))
     parser.add_argument("--timeout", type=int, default=360, help="Maximum wall-clock seconds per match")
+    parser.add_argument("--retry-timeout", type=int, metavar="SECONDS",
+                        help="Retry a matrix pair once after a recorded timeout, using a longer limit")
     parser.add_argument("--benchmark", action="store_true", help="Use the fixed opponent on Observatory Range")
     parser.add_argument("--isolate-bot-random", action="store_true",
                         help="Use a seeded bot random stream separate from presentation draws")
-    parser.add_argument("--map", metavar="MAP.oramap", help="Use a stock Red Alert map instead of Blitz")
+    maps = parser.add_mutually_exclusive_group()
+    maps.add_argument("--map", metavar="MAP.oramap", help="Use a stock Red Alert map instead of Blitz")
+    maps.add_argument("--maps", nargs="+", metavar="MAP.oramap", help="Record a pair on each listed stock map")
     parser.add_argument("--opponent", choices=("rush", "normal", "turtle", "naval"),
                         help="Change the Soviet opponent profile for both skirmishes")
     parser.add_argument("--max-ticks", type=int,
-                        help="Stop at this simulation tick. Defaults to 12000 for the benchmark and zero for Blitz.")
+                        help="Stop at this simulation tick. Defaults to 12000 for the benchmark and matrix, or zero otherwise.")
     parser.add_argument("--dotnet", default="dotnet", help="Path to the .NET executable")
     parser.add_argument("--platform", help="Optional OpenRA platform assembly name")
     args = parser.parse_args(argv)
-    if args.benchmark and (args.map or args.opponent):
+    if args.retry_timeout is not None and (not (args.seeds or args.maps) or args.retry_timeout <= args.timeout):
+        parser.error("--retry-timeout requires matrix mode and a limit greater than --timeout.")
+    if args.benchmark and (args.map or args.maps or args.opponent):
         parser.error("The fixed benchmark has its own map and opponent.")
-    if args.map and not re.fullmatch(r"[a-z0-9-]+\.oramap", args.map):
+    selected_maps = args.maps or ([args.map] if args.map else [])
+    if any(not re.fullmatch(r"[a-z0-9-]+\.oramap", name) for name in selected_maps):
         parser.error("Use a stock map filename such as warwind.oramap.")
     if args.max_ticks is None:
-        args.max_ticks = 12000 if args.benchmark else 0
+        args.max_ticks = 12000 if args.benchmark or args.maps or args.seeds else 0
     if args.benchmark and args.max_ticks == 0:
         parser.error("The fixed benchmark requires a positive simulation tick limit.")
     if not 0 <= args.max_ticks < 2 ** 31:
@@ -328,20 +443,23 @@ def main(argv=None):
         parser.error("The content directory must contain ra/v2.")
     if not all(1 <= interval < 2 ** 31 for interval in args.intervals) or len(set(args.intervals)) != 2 or args.timeout < 1:
         parser.error("Provide two distinct positive intervals and a positive timeout.")
-    if not -(2 ** 31) <= args.seed < 2 ** 31:
-        parser.error("The seed must fit a signed 32-bit integer.")
+    selected_seeds = args.seeds or [args.seed]
+    if any(not -(2 ** 31) <= seed < 2 ** 31 for seed in selected_seeds):
+        parser.error("Every seed must fit a signed 32-bit integer.")
+    if len(set(selected_seeds)) != len(selected_seeds) or len(set(selected_maps)) != len(selected_maps):
+        parser.error("List each seed and stock map only once.")
     dotnet = shutil.which(args.dotnet)
     if dotnet is None:
         parser.error(f"Could not find the .NET executable {args.dotnet}.")
     args.dotnet = str(Path(dotnet).resolve())
 
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.seeds or args.maps:
+        return run_matrix(args)
     session = Path(tempfile.mkdtemp(prefix=f"seed-{args.seed}-", dir=args.output.resolve()))
     try:
-        profile = prepare_profile(args, session)
-        first, second = (run_match(args, session, interval, profile) for interval in args.intervals)
-        benchmark_limit = args.max_ticks if args.benchmark else None
-        return 0 if print_comparison(first, second, benchmark_limit) else 1
+        passed, _ = run_session(args, session)
+        return 0 if passed else 1
     except KeyboardInterrupt:
         parser.exit(130, f"Run interrupted. Partial output is in {session}\n")
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
