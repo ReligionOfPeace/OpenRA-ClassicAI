@@ -34,6 +34,7 @@ WEAPONS.md
 Lua-API.md
 Settings.md
 *.html
+!/tools/bot-observatory/index.html
 openra.6
 update.log
 

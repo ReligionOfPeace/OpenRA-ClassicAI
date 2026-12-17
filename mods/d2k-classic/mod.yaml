@@ -1,10 +1,10 @@
 # Agentic Gemini 4 Hydrogen High
 Metadata:
-	Title: Dune 2000 (Classic Difficulties)
+	Title: mod-title
 	Version: {DEV_VERSION}
 	Website: https://www.openra.net
 	WebIcon32: https://www.openra.net/images/icons/d2k_32x32.png
-	WindowTitle: OpenRA - Dune 2000 (Classic Difficulties)
+	WindowTitle: mod-windowtitle
 
 PackageFormats: D2kSoundResources
 
@@ -149,6 +149,7 @@ FluentMessages:
 	d2k|fluent/chrome.ftl
 	d2k|fluent/hotkeys.ftl
 	d2k|fluent/rules.ftl
+	d2k-classic|fluent/metadata.ftl
 
 AllowUnusedFluentMessagesInExternalPackages: false
 

@@ -239,6 +239,17 @@ namespace OpenRA.Mods.Common.Traits
 			}
 		}
 
+		internal IEnumerable<string> PossibleConditions()
+		{
+			return SplitConditions(PlayerCondition)
+				.Concat(SplitConditions(HumanCondition))
+				.Concat(SplitConditions(BotCondition))
+				.Concat(SplitConditions(Human?.Condition))
+				.Concat(SplitConditions(Bot?.Condition))
+				.Concat(BotTypes.Values.SelectMany(modifiers => SplitConditions(modifiers.Condition)))
+				.Concat(Players.Values.SelectMany(modifiers => SplitConditions(modifiers.Condition)));
+		}
+
 		public IEnumerable<string> ResolveConditions(Player player)
 		{
 			if (player == null || player.NonCombatant)

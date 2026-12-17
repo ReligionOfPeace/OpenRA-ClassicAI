@@ -94,6 +94,33 @@ Presets:
 		}
 
 		[Test]
+		public void EnumeratesConditionsFromAllPresetOverrides()
+		{
+			var yaml = MiniYaml.FromString(@"
+Presets:
+	classic:
+		PlayerCondition: all-players
+		HumanCondition: human-player
+		BotCondition: bot-player
+		Human:
+			Condition: human-modifier
+		Bot:
+			Condition: bot-modifier
+		BotTypes:
+			turtle:
+				Condition: turtle-modifier
+		Players:
+			Player1:
+				Condition: named-player, second-condition
+", "rules.yaml");
+			var info = FieldLoader.Load<CustomDifficultyRulesInfo>(new MiniYaml(null, yaml));
+			Assert.That(info.Presets["classic"].PossibleConditions(), Is.EquivalentTo([
+				"all-players", "human-player", "bot-player", "human-modifier", "bot-modifier",
+				"turtle-modifier", "named-player", "second-condition",
+			]));
+		}
+
+		[Test]
 		public void SplitsCommaSeparatedConditions()
 		{
 			var parsed = CustomDifficultyPreset.SplitConditions(" classic-ai-override, , classic-hard-ai ").ToArray();

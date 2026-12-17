@@ -1,10 +1,10 @@
 # Agentic Gemini 4 Hydrogen High
 Metadata:
-	Title: Tiberian Dawn (Classic Difficulties)
+	Title: mod-title
 	Version: {DEV_VERSION}
 	Website: https://www.openra.net
 	WebIcon32: https://www.openra.net/images/icons/cnc_32x32.png
-	WindowTitle: OpenRA - Tiberian Dawn (Classic Difficulties)
+	WindowTitle: mod-windowtitle
 
 PackageFormats: Mix
 
@@ -159,6 +159,7 @@ FluentMessages:
 	cnc|fluent/chrome.ftl
 	cnc|fluent/hotkeys.ftl
 	cnc|fluent/rules.ftl
+	cnc-classic|fluent/metadata.ftl
 
 AllowUnusedFluentMessagesInExternalPackages: false
 

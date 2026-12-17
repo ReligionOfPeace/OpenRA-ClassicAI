@@ -1,10 +1,10 @@
 # Agentic Gemini 4 Hydrogen High
 Metadata:
-	Title: Red Alert (Classic Difficulties)
+	Title: mod-title
 	Version: {DEV_VERSION}
 	Website: https://www.openra.net
 	WebIcon32: https://www.openra.net/images/icons/ra_32x32.png
-	WindowTitle: OpenRA - Red Alert (Classic Difficulties)
+	WindowTitle: mod-windowtitle
 
 PackageFormats: Mix
 
@@ -182,6 +182,7 @@ FluentMessages:
 	ra|fluent/chrome.ftl
 	ra|fluent/hotkeys.ftl
 	ra|fluent/rules.ftl
+	ra-classic|fluent/metadata.ftl
 
 AllowUnusedFluentMessagesInExternalPackages: false
 
