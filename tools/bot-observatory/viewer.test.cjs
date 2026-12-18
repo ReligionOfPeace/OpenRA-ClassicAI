@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const {createHash, webcrypto} = require('node:crypto');
 const vm = require('node:vm');
 
 class Element {
@@ -34,13 +35,15 @@ class Element {
   }
 }
 
-function viewer() {
+function viewer(crypto = webcrypto) {
   const nodes = new Map();
   function byId(id) {
     if (!nodes.has(id)) nodes.set(id, new Element());
     return nodes.get(id);
   }
   const context = vm.createContext({
+    crypto,
+    TextDecoder,
     document: {
       getElementById: byId,
       querySelector: selector => byId(selector.slice(1)),
@@ -226,10 +229,11 @@ function matrixFile(relativePath, content) {
     name: relativePath.split('/').at(-1),
     webkitRelativePath: 'matrix-test/' + relativePath,
     text: async () => JSON.stringify(content),
+    arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(content)).buffer,
   };
 }
 
-test('matrix picker loads both logs and excludes missing and incomplete entries', async () => {
+test('matrix picker loads completed pairs and excludes unavailable entries', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
   const selector = ui.byId('matrix-pair');
@@ -281,6 +285,98 @@ test('matrix picker loads both logs and excludes missing and incomplete entries'
   assert.match(ui.byId('comparison').contents, /Matrix Run B/);
 });
 
+test('an incomplete matrix pair opens both logs with a provisional cutoff', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const a = ui.sample();
+  const b = ui.sample();
+  a.setup.timestepMs = b.setup.timestepMs = 40;
+  b.setup.botTickInterval = 4;
+  b.observation.stopReason = 'wall_timeout';
+  b.observation.exact = false;
+  const runs = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval,
+    observation: run.observation,
+    firstAttackTick: 1800,
+    firstAttackMs: 72000,
+  }));
+  const entry = {status: 'incomplete', map: 'warwind.oramap', seed: 42, commonFollowUpMs: 28000, runs};
+  folder.files = [
+    matrixFile('summary.json', {version: 1, pairs: [entry]}),
+    matrixFile('a.json', a),
+    matrixFile('b.json', b),
+  ];
+  await folder.listeners.get('change')();
+  assert.match(selector.contents, /Incomplete · 28\.00 s provisional cutoff/);
+  assert.match(ui.byId('matrix-rows').contents, /4 ticks · Wall-clock timeout · checkpoint 2,500/);
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /Incomplete pair.*Loaded a.json and b.json/);
+  const jump = ui.byId('combat-shared-window');
+  assert.equal(jump.contents, 'Jump to provisional cutoff');
+  assert.match(ui.byId('combat-shared-note').contents, /Provisional shared cutoff: 28\.00 s/);
+  jump.listeners.get('click')();
+  assert.equal(ui.byId('combat-time').value, '28.00');
+
+  entry.status = 'completed';
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /completed pair needs exact observation endpoints/);
+  assert.equal(jump.contents, 'Jump to provisional cutoff');
+
+  b.observation.exact = true;
+  b.observation.stopReason = a.observation.stopReason;
+  await ui.load(b, 'b');
+  assert.equal(jump.contents, 'Jump to shared cutoff');
+});
+
+test('matrix checksums use the original bytes and reject changed logs', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  const b = {...a, label: 'Verified Run B', setup: {...a.setup, botTickInterval: 4}};
+  const records = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval,
+    observation: run.observation,
+    firstAttackTick: 1800,
+    firstAttackMs: 72000,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  }));
+  folder.files = [
+    matrixFile('summary.json', {version: 1, pairs: [
+      {status: 'completed', map: 'warwind.oramap', seed: 42, commonFollowUpMs: 28000, runs: records},
+    ]}),
+    matrixFile('a.json', a),
+    matrixFile('b.json', b),
+  ];
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /Log checksums verified/);
+
+  folder.files[2].arrayBuffer = async () => new TextEncoder().encode(JSON.stringify(b) + ' ').buffer;
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs for b.json/);
+  assert.match(ui.byId('comparison').contents, /Verified Run B/);
+
+  const withoutCrypto = viewer(null);
+  const fallback = withoutCrypto.byId('matrix-folder');
+  fallback.files = folder.files;
+  await fallback.listeners.get('change')();
+  const fallbackSelector = withoutCrypto.byId('matrix-pair');
+  fallbackSelector.value = '0';
+  await fallbackSelector.listeners.get('change')();
+  assert.match(withoutCrypto.byId('matrix-status').contents, /Checksum verification unavailable in this browser/);
+});
+
 test('matrix import leaves the previous comparison intact when one log is invalid', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
@@ -327,6 +423,32 @@ test('a manual import takes precedence over a pending matrix selection', async (
   assert.doesNotMatch(ui.byId('comparison').contents, /Pending matrix/);
 });
 
+
+test('clearing the pair selection cancels a pending matrix import', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const sample = ui.sample();
+  let finish;
+  folder.files = [
+    matrixFile('summary.json', {version: 1, pairs: [
+      {status: 'incomplete', map: 'blitz.oramap', seed: 42, runs: [
+        {log: 'a.json', interval: 2}, {log: 'b.json', interval: 4},
+      ]},
+    ]}),
+    matrixFile('a.json', sample),
+    {...matrixFile('b.json', null), text: () => new Promise(resolve => { finish = resolve; })},
+  ];
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  const pending = selector.listeners.get('change')();
+  selector.value = '';
+  await selector.listeners.get('change')();
+  finish(JSON.stringify({version: 99}));
+  await pending;
+  assert.equal(ui.byId('matrix-status').contents, '');
+  assert.match(ui.byId('status').contents, /Simulated example data/);
+});
 
 test('batch results expose partial and unavailable pairs without loading their logs', async () => {
   const ui = viewer();

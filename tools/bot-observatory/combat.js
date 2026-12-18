@@ -26,6 +26,7 @@ const combatViewer = (() => {
   let stops = [];
   let mixed = false;
   let sharedCutoff = null;
+  let provisional = false;
   let atSharedCutoff = false;
 
   const whole = value => Number.isSafeInteger(value) && value >= 0;
@@ -118,8 +119,9 @@ const combatViewer = (() => {
     return run.events.reduce((first, event) => event.type === 'attack_order' ? Math.min(first, event.tick) : first, Infinity);
   }
 
-  function show(runs, mixingExamples) {
+  function show(runs, mixingExamples, incompletePair) {
     mixed = mixingExamples;
+    provisional = incompletePair || runs.some(run => run.observation?.exact !== true);
     models = runs.map((run, index) => {
       const trace = run.combatTimeline;
       const tickSeconds = timestep(run);
@@ -152,7 +154,7 @@ const combatViewer = (() => {
 
     const limiting = covered.filter(model => Math.abs(eventTime(model, model.end) - sharedCutoff) < 1e-7);
     const source = limiting.length === covered.length ? 'both runs' : 'Run ' + (limiting[0].index ? 'B' : 'A');
-    return 'Shared cutoff: ' + duration(sharedCutoff) + ' after each first attack order, set by ' + source + '.';
+    return (provisional ? 'Provisional shared cutoff: ' : 'Shared cutoff: ') + duration(sharedCutoff) + ' after each first attack order, set by ' + source + '.';
   }
 
   const relative = () => clock.value === 'elapsed';
@@ -199,6 +201,7 @@ const combatViewer = (() => {
     sharedCutoff = aligned && covered.length === models.length
       ? Math.min(...covered.map(model => eventTime(model, model.end))) : null;
     sharedWindow.disabled = sharedCutoff === null;
+    sharedWindow.textContent = sharedCutoff !== null && provisional ? 'Jump to provisional cutoff' : 'Jump to shared cutoff';
     byId('combat-shared-note').textContent = describeSharedCutoff(covered);
     byId('combat-match-note').hidden = aligned;
     byId('combat-match-note').textContent = 'Use Inspect at above to change the shared match clock.';
@@ -294,7 +297,7 @@ const combatViewer = (() => {
     if (sharedCutoff !== null) {
       const item = element(legend, 'span');
       element(item, 'i', '', 'combat-cutoff-key');
-      item.append(' Shared cutoff');
+      item.append(provisional ? ' Provisional shared cutoff' : ' Shared cutoff');
     }
   }
 

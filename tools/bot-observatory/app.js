@@ -181,6 +181,7 @@ const loadVersions = [0, 0];
 const loadErrors = ['', ''];
 let matrixVersion = 0;
 let matrixPairs = [];
+let incompletePair = false;
 
 function renderTracks() {
   const eventTimes = runs.map(run => milestones.map(([type]) => elapsedSeconds(run, type)));
@@ -288,7 +289,7 @@ function render() {
     return order === null || contact === null || contact < order ? null : contact - order;
   }));
   comparison.replaceChildren(table);
-  economyViewer.show(runs, usingExample[0] !== usingExample[1]);
+  economyViewer.show(runs, usingExample[0] !== usingExample[1], incompletePair);
 }
 
 inputs.forEach((input, index) => {
@@ -302,6 +303,7 @@ inputs.forEach((input, index) => {
       const run = validateRun(JSON.parse(await file.text()));
       if (loadVersions[index] !== version) return;
       runs[index] = run;
+      incompletePair = false;
       usingExample[index] = false;
       loadErrors[index] = '';
     } catch (failure) {
@@ -338,12 +340,25 @@ function renderBatchRow(entry, map, available) {
     ? 'Missing logs' : matrixStates.get(entry.status) ?? 'Unknown status';
   const statusCell = cell(row, 'td', status);
   if (typeof entry.error === 'string') cell(statusCell, 'small', entry.error);
+  if (typeof entry.retryError === 'string') cell(statusCell, 'small', 'Retry failed. Showing the first attempt.');
   const orders = Array.isArray(entry.runs) && entry.runs.length === 2
     ? entry.runs.map(run => Number.isSafeInteger(run?.interval) && run.interval > 0
       ? run.interval + ' ticks · ' + (matrixTime(run.firstAttackMs) || 'unobserved') : '—')
     : [];
   const orderCell = cell(row, 'td', orders[0] ?? '—');
   if (orders[1]) cell(orderCell, 'small', orders[1]);
+  const endpoints = Array.isArray(entry.runs) && entry.runs.length === 2 ? entry.runs.map(run => {
+    const observation = run?.observation;
+    if (!observation || !Object.hasOwn(stopReasons, observation.stopReason) ||
+        !Number.isSafeInteger(observation.observedThroughTick) || observation.observedThroughTick < 0 ||
+        typeof observation.exact !== 'boolean' || !Number.isSafeInteger(run.interval) || run.interval <= 0)
+      return '—';
+    const coverage = observation.exact ? 'tick ' : 'checkpoint ';
+    return run.interval + ' ticks · ' + stopReasons[observation.stopReason] + ' · ' +
+      coverage + observation.observedThroughTick.toLocaleString();
+  }) : [];
+  const endpointCell = cell(row, 'td', endpoints[0] ?? '—');
+  if (endpoints[1]) cell(endpointCell, 'small', endpoints[1]);
   const cutoff = matrixTime(entry.commonFollowUpMs);
   const cutoffText = cutoff
     ? cutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
@@ -387,9 +402,11 @@ matrixFolder.addEventListener('change', async () => {
       const pairFiles = Array.isArray(entry.runs) ? entry.runs.map(run => files.get(run?.log)) : [];
       const available = pairFiles.length === 2 && pairFiles.every(Boolean);
       renderBatchRow(entry, map, available);
-      if (entry.status !== 'completed' || !available) continue;
+      const incomplete = entry.status === 'incomplete';
+      if ((!incomplete && entry.status !== 'completed') || !available) continue;
       const cutoff = matrixTime(entry.commonFollowUpMs);
-      const label = map + ' · seed ' + entry.seed + ' · ' + (cutoff ? cutoff + ' shared cutoff' : 'No shared cutoff');
+      const coverage = cutoff ? cutoff + (incomplete ? ' provisional cutoff' : ' shared cutoff') : 'No shared cutoff';
+      const label = [map + ' · seed ' + entry.seed, incomplete ? 'Incomplete' : '', coverage].filter(Boolean).join(' · ');
       cell(matrixPair, 'option', label).value = String(matrixPairs.length);
       matrixPairs.push({entry, files: pairFiles, stopAtObjectives: summary.stopAtObjectives ?? false});
     }
@@ -405,7 +422,7 @@ matrixFolder.addEventListener('change', async () => {
     ].filter(Boolean).join(' · ');
     matrixStatus.textContent = matrixPairs.length
       ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
-      : 'This folder has no completed pairs with both logs.';
+      : 'This folder has no recorded pairs with both logs.';
   } catch (failure) {
     if (version === matrixVersion) matrixStatus.textContent = failure.message;
   }
@@ -431,8 +448,28 @@ function checkMatrixTiming(entry, loaded) {
     throw new Error('The shared cutoff differs from the matrix summary.');
 }
 
+async function readMatrixRun(file, record) {
+  if (record.sha256 === undefined)
+    return {run: validateRun(JSON.parse(await file.text())), checksumVerified: false};
+  if (typeof record.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(record.sha256))
+    throw new Error('Invalid SHA-256 checksum for ' + file.name + '.');
+  if (!globalThis.crypto?.subtle)
+    return {run: validateRun(JSON.parse(await file.text())), checksumVerified: false};
+
+  const bytes = await file.arrayBuffer();
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const actual = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
+  if (actual !== record.sha256)
+    throw new Error('SHA-256 checksum differs for ' + file.name + '.');
+  return {run: validateRun(JSON.parse(new TextDecoder().decode(bytes))), checksumVerified: true};
+}
+
 matrixPair.addEventListener('change', async () => {
-  if (!matrixPair.value) return;
+  if (!matrixPair.value) {
+    for (const index of loadVersions.keys()) ++loadVersions[index];
+    matrixStatus.textContent = '';
+    return;
+  }
   const pair = matrixPairs[Number(matrixPair.value)];
   if (!pair) return;
   const {entry, files, stopAtObjectives} = pair;
@@ -441,7 +478,8 @@ matrixPair.addEventListener('change', async () => {
   const isCurrent = () => version === matrixVersion && versions.every((value, index) => value === loadVersions[index]);
 
   try {
-    const loaded = await Promise.all(files.map(async file => validateRun(JSON.parse(await file.text()))));
+    const results = await Promise.all(files.map((file, index) => readMatrixRun(file, entry.runs[index])));
+    const loaded = results.map(result => result.run);
     if (!isCurrent()) return;
     if (loaded.some((run, index) => run.setup.seed !== entry.seed ||
         run.setup.mapUid !== entry.runs[index].mapUid || run.setup.botTickInterval !== entry.runs[index].interval))
@@ -449,13 +487,21 @@ matrixPair.addEventListener('change', async () => {
     if (loaded.some(run => (run.setup.stopAtObjectives ?? false) !== stopAtObjectives))
       throw new Error('The objective-stopping setting differs from the matrix summary.');
     checkMatrixTiming(entry, loaded);
+    if (entry.status === 'completed' && loaded.some(run => !run.observation.exact))
+      throw new Error('A completed pair needs exact observation endpoints.');
     for (const [index, run] of loaded.entries()) {
       runs[index] = run;
       inputs[index].value = '';
       loadErrors[index] = '';
     }
     usingExample = [false, false];
-    matrixStatus.textContent = 'Loaded ' + files.map(file => file.name).join(' and ') + '.';
+    incompletePair = entry.status === 'incomplete';
+    const retryStatus = typeof entry.retryError === 'string' ? 'Retry failed. Showing the first attempt. ' : '';
+    matrixStatus.textContent = (incompletePair ? 'Incomplete pair. ' : '') + retryStatus +
+      'Loaded ' + files.map(file => file.name).join(' and ') + '.' +
+      (results.every(result => result.checksumVerified) ? ' Log checksums verified.' :
+        entry.runs.some(record => record.sha256) && !globalThis.crypto?.subtle
+          ? ' Checksum verification unavailable in this browser.' : '');
     render();
   } catch (failure) {
     if (isCurrent()) {
@@ -475,6 +521,7 @@ document.querySelector('#reset').addEventListener('click', () => {
     loadErrors[index] = '';
   });
   usingExample = [true, true];
+  incompletePair = false;
   render();
 });
 

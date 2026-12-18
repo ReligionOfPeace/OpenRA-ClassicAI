@@ -167,14 +167,23 @@ match logs. Its `summary.json` updates after every pair and records the build
 hashes, run endpoints, first attack times, shared cutoff, and log locations.
 In the browser viewer, choose the `viewer` subfolder and select a recorded pair
 to open both logs together. Expand **Batch results** to inspect first attack
-times, shared cutoffs, and the status of pairs that are still recording or
-could not be loaded. Re-select the same folder to read a newer manifest.
+times, each run's endpoint, shared cutoffs, and the status of pairs that are
+still recording or could not be loaded. An incomplete pair with both logs
+can be opened from the same picker. Its combat comparison uses the recorded
+coverage and marks the shared cutoff as provisional. If either first attack
+is missing, the jump button stays disabled. The viewer checks SHA-256 log
+checksums when the manifest supplies them and the browser supports local
+cryptography. **Log checksums verified** confirms both files matched their
+manifest. Use the command-line verifier when browser checksum verification
+is unavailable. Re-select the same folder to read a newer manifest.
 
 A completed pair may still have a null cutoff if either first attack was
 unobserved. A failed pair leaves its logs in place, and the remaining pairs
 still run. Add `--retry-timeout` with a value greater than `--timeout` to
 retry once when a log records a wall-clock timeout. The runner keeps the
-original attempt and records its endpoints in the summary. The command exits
+original attempt and records its endpoints in the summary. If the retry fails
+before it can produce a pair, the viewer export retains the two original logs
+as incomplete and the summary records the retry error. The command exits
 nonzero if any pair still fails or stops unexpectedly.
 
 ### Retry unfinished entries
