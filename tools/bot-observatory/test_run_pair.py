@@ -495,7 +495,14 @@ class MatrixVerificationTests(unittest.TestCase):
         del self.pair["runs"]
         options = Namespace(retry_matrix=self.viewer, timeout=None, platform=None, checkpoint_ticks=None)
 
-        self.assertEqual(self.verify()[2], "")
+        code, output, errors = self.verify()
+        self.assertEqual((code, errors), (1, ""))
+        self.assertEqual(output.splitlines()[1:], [
+            "  Earlier attempt 1: verified, 1.60 s shared cutoff (provisional)",
+            "  Source attempt: verified, 1.70 s shared cutoff (provisional)",
+            "  First attempt: verified, 1.80 s shared cutoff (provisional)",
+        ])
+        self.assertEqual(len(self.verify("--csv")[1].splitlines()), 2)
         launches, _, attempts = runner["prepare_matrix_retry"](options)
         self.assertEqual(attempts[launches[0]], [older, source, first])
 

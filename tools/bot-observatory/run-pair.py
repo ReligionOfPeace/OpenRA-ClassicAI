@@ -394,7 +394,8 @@ def verify_archived_attempt(viewer, summary, seed, attempt, first=False):
         if (attempt["observations"] != observations or
                 not any(observation["stopReason"] == "wall_timeout" for observation in observations)):
             raise ValueError("Invalid archived timeout endpoints.")
-    verify_matrix_pair(viewer, summary, {**attempt, "seed": seed})
+    _, cutoff = verify_matrix_pair(viewer, summary, {**attempt, "seed": seed})
+    return cutoff
 
 
 def verify_archived_attempts(viewer, summary, pair):
@@ -407,11 +408,14 @@ def verify_archived_attempts(viewer, summary, pair):
         attempt = pair.get(key)
         if isinstance(attempt, dict) and "runs" in attempt:
             archives.append((label, attempt, key == "firstAttempt"))
+    verified = []
     for label, attempt, first in archives:
         try:
-            verify_archived_attempt(viewer, summary, pair["seed"], attempt, first)
+            cutoff = verify_archived_attempt(viewer, summary, pair["seed"], attempt, first)
         except MATRIX_DATA_ERRORS as error:
             raise ValueError(f"{label}: {error}") from error
+        verified.append((label, cutoff))
+    return verified
 
 
 def retry_history(viewer, summary, pair):
@@ -466,6 +470,13 @@ def matrix_pair_key(pair):
     return map_name, seed
 
 
+def format_cutoff(cutoff, provisional=False):
+    if cutoff is None:
+        return "no shared cutoff"
+    suffix = " (provisional)" if provisional else ""
+    return f"{cutoff / 1000:.2f} s shared cutoff{suffix}"
+
+
 def verify_matrix(argv):
     parser = argparse.ArgumentParser(description="Verify a saved Bot Observatory matrix without launching OpenRA.")
     parser.add_argument("--verify-matrix", type=Path, required=True, metavar="VIEWER_FOLDER")
@@ -495,7 +506,7 @@ def verify_matrix(argv):
             if (map_name, seed) in seen:
                 raise ValueError("Duplicate map and seed.")
             seen.add((map_name, seed))
-            verify_archived_attempts(viewer, summary, pair)
+            archived_cutoffs = verify_archived_attempts(viewer, summary, pair)
             if status in {"completed", "incomplete"}:
                 attacks, cutoff = verify_matrix_pair(viewer, summary, pair)
                 integrity = "verified"
@@ -514,11 +525,12 @@ def verify_matrix(argv):
         if writer:
             writer.writerow((map_name, seed, status, integrity, *intervals, *attacks, cutoff))
         else:
-            cutoff_text = "no shared cutoff" if cutoff is None else f"{cutoff / 1000:.2f} s shared cutoff"
-            if status == "incomplete" and cutoff is not None:
-                cutoff_text += " (provisional)"
-            detail = f"{integrity}, {cutoff_text}" if integrity == "verified" else integrity
+            detail = integrity
+            if integrity == "verified":
+                detail += ", " + format_cutoff(cutoff, provisional=status == "incomplete")
             print(f"{label}: {status} ({detail})")
+            for attempt, archived_cutoff in archived_cutoffs:
+                print(f"  {attempt}: verified, {format_cutoff(archived_cutoff, provisional=True)}")
     return 0 if all_complete else 1
 
 

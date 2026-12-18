@@ -221,7 +221,8 @@ If the source records a checkpoint interval, the retry uses it unless
 
 Use the runner to audit a portable viewer export without OpenRA or game
 content. It checks the log hashes and recorded controls and recalculates
-first attack times and shared cutoffs from the saved observations.
+first attack times and shared cutoffs from the saved observations. The text
+report lists each verified archived attempt and its provisional cutoff.
 
 ```sh
 python3 tools/bot-observatory/run-pair.py --verify-matrix ./observatory-runs/matrix-EXAMPLE/viewer
