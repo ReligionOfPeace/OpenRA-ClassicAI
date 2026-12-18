@@ -418,12 +418,22 @@ matrixFolder.addEventListener('change', async () => {
       const stopAtObjectives = summary.stopAtObjectives ?? false;
       const hasLogs = attempt => attempt?.status === 'incomplete' && Array.isArray(attempt.runs);
       const source = hasLogs(entry.sourceAttempt);
-      const first = hasLogs(entry.firstAttempt) && typeof entry.retryError !== 'string';
+      const first = hasLogs(entry.firstAttempt);
+      const retryFailed = typeof entry.retryError === 'string';
+      const hasPairFiles = runs => Array.isArray(runs) && runs.length === 2 && runs.every(run => files.has(run?.log));
+      const archivedFallback = retryFailed && first && hasPairFiles(entry.firstAttempt.runs) &&
+        !(entry.status === 'incomplete' && hasPairFiles(entry.runs));
       if (source)
         addMatrixPair({...entry.sourceAttempt, seed: entry.seed}, map, 'Source attempt', files, stopAtObjectives);
-      if (first)
-        addMatrixPair({...entry.firstAttempt, seed: entry.seed}, map, 'First attempt', files, stopAtObjectives);
-      addMatrixPair(entry, map, source || first ? 'Retry' : '', files, stopAtObjectives);
+      if (first && (!retryFailed || archivedFallback)) {
+        addMatrixPair({...entry.firstAttempt, seed: entry.seed, retryError: entry.retryError},
+          map, 'First attempt', files, stopAtObjectives);
+      }
+      if (!archivedFallback || entry.status !== 'incomplete') {
+        const attempt = retryFailed && entry.status === 'incomplete' ? 'First attempt'
+          : source || first ? 'Retry' : '';
+        addMatrixPair(entry, map, attempt, files, stopAtObjectives);
+      }
     }
     matrixPair.value = '';
     matrixPicker.hidden = !matrixPairs.length;

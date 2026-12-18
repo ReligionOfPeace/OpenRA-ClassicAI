@@ -383,6 +383,51 @@ test('the first attempt is selectable during a retry and opens beside the final 
   assert.match(ui.byId('matrix-status').contents, /Source attempt.*Incomplete pair/);
 });
 
+test('a failed retry keeps the archived comparison when the fallback export is missing', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  const b = {
+    ...a, setup: {...a.setup, botTickInterval: 4},
+    observation: {...a.observation, stopReason: 'wall_timeout', exact: false},
+  };
+  const firstAttempt = {
+    status: 'incomplete', commonFollowUpMs: 28000,
+    runs: [a, b].map((run, index) => ({
+      log: `first/${index}.json`, interval: run.setup.botTickInterval, observation: run.observation,
+      firstAttackTick: 1800, firstAttackMs: 72000,
+    })),
+  };
+  const entry = {
+    ...firstAttempt, map: 'warwind.oramap', seed: 42, firstAttempt, retryError: 'Launch failed',
+    runs: firstAttempt.runs.map((run, index) => ({...run, log: `pair/${index}.json`})),
+  };
+  folder.files = [
+    matrixFile('summary.json', {version: 1, pairs: [entry]}),
+    matrixFile('first/0.json', a), matrixFile('first/1.json', b),
+  ];
+  for (const status of ['incomplete', 'failed']) {
+    entry.status = status;
+    await folder.listeners.get('change')();
+    assert.equal(selector.children.length, 2);
+    assert.match(selector.contents, /First attempt · Incomplete · 28\.00 s provisional cutoff/);
+    selector.value = '0';
+    await selector.listeners.get('change')();
+    assert.match(ui.byId('matrix-status').contents, /Retry failed.*Loaded 0.json and 1.json/);
+  }
+
+  entry.status = 'incomplete';
+  entry.runs = firstAttempt.runs.map((run, index) => ({...run, log: `pair/fallback-${index}.json`}));
+  folder.files.push(matrixFile('pair/fallback-0.json', a), matrixFile('pair/fallback-1.json', b));
+  await folder.listeners.get('change')();
+  assert.equal(selector.children.length, 2);
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /Retry failed.*Loaded fallback-0.json and fallback-1.json/);
+});
+
 test('matrix checksums use the original bytes and reject changed logs', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
