@@ -181,7 +181,11 @@ A completed pair may still have a null cutoff if either first attack was
 unobserved. A failed pair leaves its logs in place, and the remaining pairs
 still run. Add `--retry-timeout` with a value greater than `--timeout` to
 retry once when a log records a wall-clock timeout. The runner keeps the
-original attempt and records its endpoints in the summary. If the retry fails
+original attempt in the portable viewer folder and records its endpoints
+and checksums in the summary. While the retry is running, you can open the
+first attempt and inspect its provisional cutoff. When both attempts have
+logs, use **First attempt** and **Retry** in the same picker to switch between
+them. The offline verifier checks the archived first-attempt logs too. If the retry fails
 before it can produce a pair, the viewer export retains the two original logs
 as incomplete and the summary records the retry error. The command exits
 nonzero if any pair still fails or stops unexpectedly.
@@ -202,7 +206,11 @@ python3 tools/bot-observatory/run-pair.py . \
 
 The runner verifies completed pairs before skipping them. It leaves the
 source folder intact and records its summary hash in the new manifest.
-The retry inherits the objective-stopping setting along with the other match controls.
+The retry inherits the objective-stopping setting along with the other match
+controls. Valid logs from an incomplete source pair are copied into the new
+viewer folder. Select **Source attempt** and **Retry** to compare their
+cutoffs in one folder. The runner can still retry pairs whose source logs
+are missing or damaged.
 If the source records a checkpoint interval, the retry uses it unless
 `--checkpoint-ticks` supplies a new request.
 
