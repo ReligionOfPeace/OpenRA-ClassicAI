@@ -21,6 +21,7 @@ MILESTONES = ("production_building", "combat_unit", "attack_order", "enemy_conta
 PROFILE = Path(__file__).with_name("blitz.settings.yaml")
 CHECKPOINT_ENV = "OPENRA_OBSERVATORY_CHECKPOINT_TICKS"
 OPPONENTS = ("rush", "normal", "turtle", "naval")
+RECORDING_ERRORS = (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired)
 PLANNED_STOPS = {"match_ended", "milestones_complete", "tick_limit", "objectives_resolved"}
 
 
@@ -620,12 +621,18 @@ def run_matrix(args, launches=None, retry_of=None):
                     "directory": entry["directory"],
                     "observations": [match["observation"] for match in matches],
                 }
-                session = session / "retry"
-                session.mkdir()
-                write_matrix_summary(viewer, summary)
-                print(f"Retrying {entry['map']} seed {seed} with a {args.retry_timeout}s timeout.", flush=True)
-                pair_args.timeout = args.retry_timeout
-                passed, matches = run_session(pair_args, session)
+                retry = session / "retry"
+                try:
+                    retry.mkdir()
+                    write_matrix_summary(viewer, summary)
+                    print(f"Retrying {entry['map']} seed {seed} with a {args.retry_timeout}s timeout.", flush=True)
+                    pair_args.timeout = args.retry_timeout
+                    passed, matches = run_session(pair_args, retry)
+                    session = retry
+                except RECORDING_ERRORS as error:
+                    entry["retryError"] = str(error)
+                    print(f"{entry['map']} seed {seed}: retry failed, retaining first-attempt logs. {error}",
+                          file=sys.stderr, flush=True)
             attacks, _, common_ms = combat_window(matches)
             entry["status"] = "completed" if passed else "incomplete"
             entry["commonFollowUpMs"] = common_ms
@@ -649,7 +656,7 @@ def run_matrix(args, launches=None, retry_of=None):
             write_matrix_summary(viewer, summary)
             print(f"Matrix interrupted. See {viewer / 'summary.json'}.", file=sys.stderr)
             return 130
-        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+        except RECORDING_ERRORS as error:
             entry["status"] = "failed"
             entry["error"] = str(error)
             print(f"{entry['map']} seed {seed}: {error}", file=sys.stderr, flush=True)
@@ -771,7 +778,7 @@ def main(argv=None):
         return 0 if passed else 1
     except KeyboardInterrupt:
         parser.exit(130, f"Run interrupted. Partial output is in {session}\n")
-    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+    except RECORDING_ERRORS as error:
         parser.exit(1, f"{error}\nPartial output is in {session}\n")
 
 

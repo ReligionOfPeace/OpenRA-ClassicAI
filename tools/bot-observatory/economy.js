@@ -426,14 +426,14 @@ const economyViewer = (() => {
     }
   }
 
-  function show(nextRuns, mixingExamples) {
+  function show(nextRuns, mixingExamples, incompletePair) {
     runs = [...nextRuns];
     mixed = mixingExamples;
     const hasTrace = runs.some(run => run.economy);
     byId('economy-empty').hidden = hasTrace;
     byId('economy-content').hidden = !hasTrace;
     squadViewer.show(runs);
-    combatViewer.show(runs, mixingExamples);
+    combatViewer.show(runs, mixingExamples, incompletePair);
     const timelineRuns = runs.filter(run => run.economy || run.squadTimeline || run.combatTimeline);
     byId('timeline-cursor').hidden = !timelineRuns.length;
     if (!timelineRuns.length) return;

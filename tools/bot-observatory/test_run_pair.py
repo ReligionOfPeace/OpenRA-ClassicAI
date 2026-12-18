@@ -181,6 +181,48 @@ class MatrixTests(unittest.TestCase):
             self.assertTrue((manifest.parents[1] / "pair-001/interval-4/match-test.json").is_file())
             self.assertTrue((manifest.parents[1] / "pair-001/retry/interval-4/match-test.json").is_file())
 
+    def test_failed_retry_keeps_the_first_attempt_available_in_the_viewer(self):
+        runner_matrix = runner["run_matrix"]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = Namespace(
+                engine=root, output=root, seed=42, seeds=[42], maps=["warwind.oramap"], map=None,
+                intervals=[2, 4], max_ticks=300, timeout=120, retry_timeout=200, opponent="normal",
+                benchmark=False, isolate_bot_random=True, stop_at_objectives=False,
+                platform=None, checkpoint_ticks=250,
+            )
+
+            def run_case(pair, session):
+                if session.name == "retry":
+                    raise RuntimeError("Client failed to start.")
+                a, b = match(100, 300), match(200, 290)
+                b["observation"].update(stopReason="wall_timeout", exact=False)
+                a["observation"]["exact"] = True
+                for interval, run in zip(pair.intervals, (a, b)):
+                    run["version"] = 1
+                    run["setup"].update(mapUid="a" * 40, seed=42, botTickInterval=interval,
+                                        botRandomSeed=-43, opponent="normal/russia/2")
+                    run["observation"]["tickLimit"] = 300
+                    folder = session / f"interval-{interval}"
+                    folder.mkdir()
+                    (folder / "match-test.json").write_text(json.dumps(run), encoding="utf-8")
+                return False, (a, b)
+
+            with patch.dict(runner_matrix.__globals__, {"run_session": run_case}), \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(runner_matrix(args), 1)
+            self.assertIn("retaining first-attempt logs", errors.getvalue())
+
+            manifest, = root.glob("matrix-*/viewer/summary.json")
+            result, = json.loads(manifest.read_bytes())["pairs"]
+            self.assertEqual(result["status"], "incomplete")
+            self.assertEqual(result["retryError"], "Client failed to start.")
+            self.assertEqual(result["commonFollowUpMs"], 1800)
+            with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(main(["--verify-matrix", str(manifest.parent), "--csv"]), 1)
+            self.assertIn(",incomplete,verified,2,4,2000,4000,1800", output.getvalue())
+            self.assertEqual(errors.getvalue(), "")
+
 
 class CheckpointOptionTests(unittest.TestCase):
     def test_explicit_checkpoint_option_takes_precedence_over_environment(self):
