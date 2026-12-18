@@ -110,6 +110,15 @@ stream with each other. The runner checks the exported `setup.botRandomSeed`
 in both matches. Keep this option consistent across repeats. The fixed
 benchmark already uses the isolated stream.
 
+For stock matches that may finish on objectives, add `--stop-at-objectives`.
+The recorder waits past the fourth milestone and stops at the end of the
+simulation tick on which OpenRA schedules game over. This avoids including
+ticks run during the wall-clock delay before the results screen. An explicit
+`--max-ticks` cap takes precedence if both conditions occur on the same tick.
+The fixed benchmark requires its tick cap. For an exported local skirmish
+with automatic stopping enabled, `OPENRA_OBSERVATORY_STOP_AT_OBJECTIVES=1`
+enables the same endpoint.
+
 For long recordings, pass `--checkpoint-ticks 250` or set
 `OPENRA_OBSERVATORY_CHECKPOINT_TICKS` to request
 fewer intermediate JSON checkpoints. For example, `250` writes a checkpoint
@@ -184,6 +193,7 @@ python3 tools/bot-observatory/run-pair.py . \
 
 The runner verifies completed pairs before skipping them. It leaves the
 source folder intact and records its summary hash in the new manifest.
+The retry inherits the objective-stopping setting along with the other match controls.
 If the source records a checkpoint interval, the retry uses it unless
 `--checkpoint-ticks` supplies a new request.
 
@@ -205,7 +215,7 @@ status 1. CSV uses integer milliseconds and leaves unobserved values blank.
 
 To check that a change in checkpoint frequency leaves final logs identical,
 compare two complete exports from the same build with the same maps, seeds,
-intervals, tick limit, opponent, and random settings.
+intervals, tick limit, opponent, objective-stopping setting, and random settings.
 
 ```sh
 python3 tools/bot-observatory/run-pair.py --compare-matrices ./baseline/viewer ./candidate/viewer
@@ -218,6 +228,8 @@ stop ticks when endpoints differ. An exact `match_ended` endpoint is the
 tick that was observed when OpenRA signaled game over. The objective system
 can delay that signal in wall-clock time, so a naturally ended replay can
 record a different final tick even when its opening milestones match.
+Use `--stop-at-objectives` in both stock-map batches to compare up to the
+objective-resolution tick.
 
 ## Run the fixed-opponent benchmark
 
@@ -654,8 +666,9 @@ profiles, and lobby options for comparison.
 
 New logs also carry optional `observation` metadata. Older version 1 logs
 continue to open in the viewer, which shows that their observation endpoint
-is unavailable. A normal match end, milestone stop, or
-simulation cap records an exact final tick. An abrupt exit or wall-clock
+is unavailable. A normal match end, objective-resolution stop, milestone
+stop, or simulation cap records an exact final tick. Objective stopping is
+recorded in `setup.stopAtObjectives` and the matrix summary. An abrupt exit or wall-clock
 timeout carries the last confirmed checkpoint. The viewer shows the stop
 reason and marks the observation boundary on each timeline.
 

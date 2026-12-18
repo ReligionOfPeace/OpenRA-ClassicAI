@@ -111,7 +111,7 @@ class MatrixTests(unittest.TestCase):
                 engine=root, output=root, seeds=[42, 43], seed=42,
                 maps=["blitz.oramap", "warwind.oramap"], map=None,
                 intervals=[2, 4], max_ticks=300, timeout=120, opponent="normal",
-                benchmark=False, isolate_bot_random=True, platform=None, retry_timeout=None, checkpoint_ticks=250,
+                benchmark=False, isolate_bot_random=True, stop_at_objectives=False, platform=None, retry_timeout=None, checkpoint_ticks=250,
             )
 
             def run_case(pair, session):
@@ -152,7 +152,7 @@ class MatrixTests(unittest.TestCase):
             args = Namespace(
                 engine=root, output=root, seeds=[42], seed=42, maps=None, map="warwind.oramap",
                 intervals=[2, 4], max_ticks=300, timeout=120, retry_timeout=200,
-                opponent="normal", benchmark=False, isolate_bot_random=True, platform=None, checkpoint_ticks=None,
+                opponent="normal", benchmark=False, isolate_bot_random=True, stop_at_objectives=False, platform=None, checkpoint_ticks=None,
             )
             calls = []
 
@@ -288,6 +288,29 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Completed match endpoint is not exact", errors)
 
+    def test_verifies_objective_stop_and_requires_matching_opt_in(self):
+        self.summary["stopAtObjectives"] = True
+        for record in self.pair["runs"]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            run["setup"]["stopAtObjectives"] = True
+            if record["interval"] == 2:
+                run["observation"].update(stopReason="objectives_resolved", observedThroughTick=150)
+                record["observation"] = run["observation"]
+            self.write_log(record, run)
+
+        self.pair["commonFollowUpMs"] = 1000
+        code, output, errors = self.verify()
+        self.assertEqual((code, errors), (0, ""))
+        self.assertIn("1.00 s shared cutoff", output)
+
+        self.summary["stopAtObjectives"] = False
+        self.assertIn("Match setup or endpoint differs", self.verify()[2])
+        for record in self.pair["runs"]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            del run["setup"]["stopAtObjectives"]
+            self.write_log(record, run)
+        self.assertIn("Objective endpoint requires objective stopping", self.verify()[2])
+
     def test_rejects_tick_limit_stop_when_no_limit_was_configured(self):
         self.summary["maxTicks"] = 0
         for record in self.pair["runs"]:
@@ -336,6 +359,11 @@ class MatrixVerificationTests(unittest.TestCase):
     def test_retries_only_unfinished_pairs_with_original_settings(self):
         self.summary["requestedCheckpointTicks"] = 250
         self.summary["platform"] = "Default"
+        self.summary["stopAtObjectives"] = True
+        for record in self.pair["runs"]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            run["setup"]["stopAtObjectives"] = True
+            self.write_log(record, run)
         self.summary["pairs"].extend((
             {"map": "warwind.oramap", "seed": 43, "status": "failed"},
             {"map": "blitz.oramap", "seed": 42, "status": "pending"},
@@ -363,6 +391,7 @@ class MatrixVerificationTests(unittest.TestCase):
             self.assertEqual((config.intervals, config.opponent, config.max_ticks, config.timeout),
                              ([2, 4], "normal", 300, 90))
             self.assertTrue(config.isolate_bot_random)
+            self.assertTrue(config.stop_at_objectives)
             self.assertEqual(config.checkpoint_ticks, 250)
             self.assertEqual(source.read_bytes(), metadata)
 
@@ -370,7 +399,7 @@ class MatrixVerificationTests(unittest.TestCase):
             with redirect_stderr(errors), self.assertRaises(SystemExit) as error:
                 main(args + ["--seed", "45"])
             self.assertEqual(error.exception.code, 2)
-            self.assertIn("inherits the map, seed, intervals", errors.getvalue())
+            self.assertIn("inherits match controls", errors.getvalue())
 
             self.pair["runs"][0]["sha256"] = "0" * 64
             source.write_text(json.dumps(self.summary), encoding="utf-8")

@@ -55,6 +55,7 @@ namespace OpenRA.Mods.Common.Traits
 		readonly int tickLimit;
 		readonly int checkpointInterval = BotProductionTrace.SampleInterval;
 		readonly bool autoStop;
+		readonly bool stopAtObjectives;
 
 		Player bot;
 		PlayerResources resources;
@@ -87,6 +88,7 @@ namespace OpenRA.Mods.Common.Traits
 				checkpointInterval = checkpointTicks;
 
 			autoStop = selectedSpawn > 0 && Environment.GetEnvironmentVariable("OPENRA_OBSERVATORY_AUTOSTOP") == "1";
+			stopAtObjectives = autoStop && Environment.GetEnvironmentVariable("OPENRA_OBSERVATORY_STOP_AT_OBJECTIVES") == "1";
 			if (autoStop && int.TryParse(Environment.GetEnvironmentVariable("OPENRA_OBSERVATORY_MAX_TICKS"), out var limit) && limit > 0)
 				tickLimit = limit;
 		}
@@ -111,7 +113,7 @@ namespace OpenRA.Mods.Common.Traits
 				player.Faction.InternalName, opponent.Length > 0 ? opponent : "None", player.SpawnPoint.ToStringInvariant(),
 				(int)Math.Round(1000d / world.Timestep), world.Timestep, interval, quotient,
 				string.IsNullOrEmpty(difficulty) ? "default" : difficulty, player.BotType,
-				world.LobbyInfo.GlobalSettings.LobbyOptions.ToDictionary(e => e.Key, e => e.Value.Value));
+				world.LobbyInfo.GlobalSettings.LobbyOptions.ToDictionary(e => e.Key, e => e.Value.Value), stopAtObjectives ? true : null);
 
 			path = Path.Combine(outputDirectory, $"match-{Guid.NewGuid():N}.json");
 			observation = new Observation(world.WorldTick, "in_progress", true, tickLimit > 0 ? tickLimit : null);
@@ -127,7 +129,10 @@ namespace OpenRA.Mods.Common.Traits
 
 			if (tickLimit > 0 && world.WorldTick >= tickLimit)
 				Finish("tick_limit");
-			else if (autoStop && tickLimit == 0 && events.Count == 4)
+			else if (stopAtObjectives && !world.IsOutOfSync &&
+				world.Players.Any(p => p.PlayerActor.TraitOrDefault<MissionObjectives>()?.GameOverScheduled == true))
+				Finish("objectives_resolved");
+			else if (autoStop && !stopAtObjectives && tickLimit == 0 && events.Count == 4)
 				Finish("milestones_complete");
 			else
 			{
@@ -434,7 +439,8 @@ namespace OpenRA.Mods.Common.Traits
 			long ProductionPaid, long ProductionRefunded, string[] EnabledQueues);
 		sealed record Observation(int ObservedThroughTick, string StopReason, bool Exact, int? TickLimit);
 		sealed record MatchSetup(string Map, string MapUid, int Seed, int? LocalSeed, int? BotRandomSeed, string Faction, string Opponent, string Spawn,
-			int TickRate, int TimestepMs, int BotTickInterval, int BotOrderQuotient, string Difficulty, string BotType, Dictionary<string, string> LobbyOptions);
+			int TickRate, int TimestepMs, int BotTickInterval, int BotOrderQuotient, string Difficulty, string BotType, Dictionary<string, string> LobbyOptions,
+			bool? StopAtObjectives);
 		sealed record Milestone(string Type, int Tick);
 	}
 }

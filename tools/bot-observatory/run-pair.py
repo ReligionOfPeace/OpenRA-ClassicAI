@@ -21,7 +21,7 @@ MILESTONES = ("production_building", "combat_unit", "attack_order", "enemy_conta
 PROFILE = Path(__file__).with_name("blitz.settings.yaml")
 CHECKPOINT_ENV = "OPENRA_OBSERVATORY_CHECKPOINT_TICKS"
 OPPONENTS = ("rush", "normal", "turtle", "naval")
-PLANNED_STOPS = {"match_ended", "milestones_complete", "tick_limit"}
+PLANNED_STOPS = {"match_ended", "milestones_complete", "tick_limit", "objectives_resolved"}
 
 
 @dataclass(frozen=True)
@@ -111,7 +111,8 @@ def run_match(args, session, interval, profile):
     env = dict(os.environ, OPENRA_OBSERVATORY_DIR=str(run), OPENRA_OBSERVATORY_SEED=str(args.seed),
                OPENRA_OBSERVATORY_SPAWN="1", OPENRA_OBSERVATORY_INTERVAL=str(interval),
                OPENRA_OBSERVATORY_AUTOSTOP="1", OPENRA_OBSERVATORY_MAX_TICKS=str(args.max_ticks),
-               OPENRA_OBSERVATORY_BOT_RANDOM="isolated" if isolate_bot_random else "shared")
+               OPENRA_OBSERVATORY_BOT_RANDOM="isolated" if isolate_bot_random else "shared",
+               OPENRA_OBSERVATORY_STOP_AT_OBJECTIVES="1" if args.stop_at_objectives else "0")
     if args.checkpoint_ticks is not None:
         env[CHECKPOINT_ENV] = str(args.checkpoint_ticks)
     command = [
@@ -154,12 +155,15 @@ def run_match(args, session, interval, profile):
         raise RuntimeError(f"OpenRA exited with status {process.returncode}. See {log_file}.")
     setup = match["setup"]
     actual = (setup["seed"], setup.get("localSeed"), setup.get("botRandomSeed"), setup["botTickInterval"],
-              setup["spawn"], setup["difficulty"], setup["opponent"])
+              setup["spawn"], setup["difficulty"], setup["opponent"], setup.get("stopAtObjectives", False))
     bot_seed = ~args.seed if isolate_bot_random else None
-    expected = (args.seed, ~args.seed, bot_seed, interval, "1", "classic-normal", profile.opponent)
-    if actual != expected or (profile.map_uid is not None and setup["mapUid"] != profile.map_uid):
+    expected = (args.seed, ~args.seed, bot_seed, interval, "1", "classic-normal", profile.opponent, args.stop_at_objectives)
+    if (type(setup.get("stopAtObjectives", False)) is not bool or actual != expected or
+            (profile.map_uid is not None and setup["mapUid"] != profile.map_uid)):
         raise RuntimeError(f"Unexpected match settings in {path}.")
     observation = match["observation"]
+    if observation["stopReason"] == "objectives_resolved" and not args.stop_at_objectives:
+        raise RuntimeError(f"Unexpected objective endpoint in {path}.")
     if args.benchmark and observation["stopReason"] == "tick_limit":
         check_wave_schedule(log_file, args.max_ticks, profile.wave_ticks)
     print(f"Interval {interval} stopped at tick {observation['observedThroughTick']} "
@@ -343,10 +347,11 @@ def verify_matrix_pair(viewer, summary, pair):
     for record, match in zip(records, matches):
         setup, observation = match["setup"], match["observation"]
         actual = (setup["seed"], setup["botTickInterval"], setup["mapUid"], setup.get("botRandomSeed"),
-                  setup["opponent"], observation.get("tickLimit"))
+                  setup["opponent"], observation.get("tickLimit"), setup.get("stopAtObjectives", False))
         expected = (pair["seed"], record["interval"], record["mapUid"], bot_seed,
-                    f"{opponent}/russia/2", expected_limit)
-        if actual != expected or observation != record["observation"]:
+                    f"{opponent}/russia/2", expected_limit, summary.get("stopAtObjectives", False))
+        if (type(setup.get("stopAtObjectives", False)) is not bool or actual != expected or
+                observation != record["observation"]):
             raise ValueError("Match setup or endpoint differs from the matrix summary.")
         end = observation["observedThroughTick"]
         timestep = setup["timestepMs"]
@@ -354,6 +359,8 @@ def verify_matrix_pair(viewer, summary, pair):
                 any(type(event["tick"]) is not int or not 0 <= event["tick"] <= end for event in match["events"])):
             raise ValueError("Invalid match timestep, milestone, or observation tick.")
         reason = observation["stopReason"]
+        if reason == "objectives_resolved" and setup.get("stopAtObjectives") is not True:
+            raise ValueError("Objective endpoint requires objective stopping to be enabled.")
         if reason in PLANNED_STOPS and observation["exact"] is not True:
             raise ValueError("Completed match endpoint is not exact.")
         if ((expected_limit is not None and end > expected_limit) or
@@ -381,6 +388,8 @@ def parse_matrix_summary(data):
     if (not isinstance(pairs, list) or not pairs or not isinstance(intervals, list) or len(intervals) != 2 or
             any(type(interval) is not int or interval < 1 for interval in intervals) or intervals[0] == intervals[1]):
         raise ValueError("Expected two distinct bot intervals and at least one matrix pair.")
+    if type(summary.get("stopAtObjectives", False)) is not bool:
+        raise ValueError("The matrix has an invalid objective-stopping setting.")
     return summary
 
 
@@ -477,6 +486,8 @@ def compare_matrices(argv):
             raise ValueError("Both matrices must record engine build hashes.")
         controls = ("buildSha256", "intervals", "maxTicks", "opponent", "isolatedBotRandom")
         changed = [key for key in controls if baseline[key] != candidate[key]]
+        if baseline.get("stopAtObjectives", False) != candidate.get("stopAtObjectives", False):
+            changed.append("stopAtObjectives")
         if changed:
             raise ValueError("Matrix settings differ: " + ", ".join(changed))
         a, b = [complete_matrix_pairs(folder, summary) for folder, summary in zip(folders, (baseline, candidate))]
@@ -516,6 +527,7 @@ def prepare_matrix_retry(args):
     args.intervals = summary["intervals"]
     args.max_ticks = summary["maxTicks"]
     args.isolate_bot_random = summary["isolatedBotRandom"]
+    args.stop_at_objectives = summary.get("stopAtObjectives", False)
     if args.timeout is None:
         timeout = summary.get("timeoutSeconds", 360)
         if type(timeout) is not int or timeout < 1:
@@ -584,6 +596,7 @@ def run_matrix(args, launches=None, retry_of=None):
         "platform": args.platform,
         "opponent": "observatory-fixed" if args.benchmark else args.opponent or "normal",
         "isolatedBotRandom": args.benchmark or args.isolate_bot_random,
+        "stopAtObjectives": args.stop_at_objectives,
         "pairs": [
             {"map": map_name or (MAP_NAME if args.benchmark else "blitz.oramap"),
              "seed": seed, "directory": f"pair-{index:03}", "status": "pending"}
@@ -678,6 +691,8 @@ def main(argv=None):
                         help="Request an export checkpoint interval of at least 25 ticks")
     parser.add_argument("--retry-timeout", type=int, metavar="SECONDS",
                         help="Retry a matrix pair once after a recorded timeout, using a longer limit")
+    parser.add_argument("--stop-at-objectives", action="store_true",
+                        help="End recording on the simulation tick that resolves the stock match objectives")
     parser.add_argument("--benchmark", action="store_true", help="Use the fixed opponent on Observatory Range")
     parser.add_argument("--isolate-bot-random", action="store_true",
                         help="Use a seeded bot random stream separate from presentation draws")
@@ -696,8 +711,9 @@ def main(argv=None):
     retry_inputs = None
     if args.retry_matrix is not None:
         if (args.map or args.maps or args.seed is not None or args.seeds or args.intervals or
-                args.opponent or args.benchmark or args.isolate_bot_random or args.max_ticks is not None):
-            parser.error("--retry-matrix inherits the map, seed, intervals, opponent, random stream, and tick limit.")
+                args.opponent or args.benchmark or args.isolate_bot_random or args.stop_at_objectives or
+                args.max_ticks is not None):
+            parser.error("--retry-matrix inherits match controls, including objective stopping and the tick limit.")
         try:
             retry_inputs = prepare_matrix_retry(args)
         except (OSError, KeyError, TypeError, ValueError) as error:
@@ -719,6 +735,8 @@ def main(argv=None):
         parser.error("Use a stock map filename such as warwind.oramap.")
     if args.max_ticks is None:
         args.max_ticks = 12000 if args.benchmark or args.maps or args.seeds else 0
+    if args.benchmark and args.stop_at_objectives:
+        parser.error("The fixed benchmark requires the tick limit to be the endpoint.")
     if args.benchmark and args.max_ticks == 0:
         parser.error("The fixed benchmark requires a positive simulation tick limit.")
     if not 0 <= args.max_ticks < 2 ** 31:
