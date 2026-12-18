@@ -490,6 +490,10 @@ def compare_matrices(argv):
             same = reference["sha256"] == comparison["sha256"]
             identical += same
             result = "byte-identical" if same else "different JSON"
+            left, right = reference["observation"], comparison["observation"]
+            if left != right:
+                result += (f" ({left['stopReason']} at tick {left['observedThroughTick']} versus "
+                           f"{right['stopReason']} at tick {right['observedThroughTick']})")
             print(f"{map_name} seed {seed}, interval {reference['interval']}: {result}")
     total = 2 * len(a)
     print(f"{identical}/{total} match logs byte-identical.")

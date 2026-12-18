@@ -213,7 +213,11 @@ python3 tools/bot-observatory/run-pair.py --compare-matrices ./baseline/viewer .
 
 The comparison verifies both matrices before checking log hashes. Differences
 in the requested checkpoint interval or timeout are allowed. A changed log
-or mismatched batch exits with status 1.
+or mismatched batch exits with status 1. The command includes recorded
+stop ticks when endpoints differ. An exact `match_ended` endpoint is the
+tick that was observed when OpenRA signaled game over. The objective system
+can delay that signal in wall-clock time, so a naturally ended replay can
+record a different final tick even when its opening milestones match.
 
 ## Run the fixed-opponent benchmark
 
