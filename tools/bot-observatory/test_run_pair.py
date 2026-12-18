@@ -1,12 +1,15 @@
 from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
+import os
 import runpy
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 runner = runpy.run_path(Path(__file__).with_name("run-pair.py"))
 print_comparison = runner["print_comparison"]
@@ -108,7 +111,7 @@ class MatrixTests(unittest.TestCase):
                 engine=root, output=root, seeds=[42, 43], seed=42,
                 maps=["blitz.oramap", "warwind.oramap"], map=None,
                 intervals=[2, 4], max_ticks=300, timeout=120, opponent="normal",
-                benchmark=False, isolate_bot_random=True, platform=None, retry_timeout=None,
+                benchmark=False, isolate_bot_random=True, platform=None, retry_timeout=None, checkpoint_ticks=250,
             )
 
             def run_case(pair, session):
@@ -130,6 +133,7 @@ class MatrixTests(unittest.TestCase):
             manifest, = root.glob("matrix-*/viewer/summary.json")
             summary = json.loads(manifest.read_text(encoding="utf-8"))
             self.assertIn("OpenRA.Game.dll", summary["buildSha256"])
+            self.assertEqual(summary["requestedCheckpointTicks"], 250)
             failed, no_attack, first, second = summary["pairs"]
             self.assertEqual(failed["status"], "failed")
             self.assertIn("test failure", failed["error"])
@@ -148,7 +152,7 @@ class MatrixTests(unittest.TestCase):
             args = Namespace(
                 engine=root, output=root, seeds=[42], seed=42, maps=None, map="warwind.oramap",
                 intervals=[2, 4], max_ticks=300, timeout=120, retry_timeout=200,
-                opponent="normal", benchmark=False, isolate_bot_random=True, platform=None,
+                opponent="normal", benchmark=False, isolate_bot_random=True, platform=None, checkpoint_ticks=None,
             )
             calls = []
 
@@ -176,3 +180,168 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(result["commonFollowUpMs"], 2000)
             self.assertTrue((manifest.parents[1] / "pair-001/interval-4/match-test.json").is_file())
             self.assertTrue((manifest.parents[1] / "pair-001/retry/interval-4/match-test.json").is_file())
+
+
+class CheckpointOptionTests(unittest.TestCase):
+    def test_explicit_checkpoint_option_takes_precedence_over_environment(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "ra/v2").mkdir(parents=True)
+            (root / "bin").mkdir()
+            (root / "bin/OpenRA.dll").touch()
+            args = [str(root), "--content", str(root), "--output", str(root), "--seeds", "42"]
+            with patch.dict(os.environ, {"OPENRA_OBSERVATORY_CHECKPOINT_TICKS": "+000250"}), \
+                    patch.dict(main.__globals__, {"run_matrix": lambda config: config.checkpoint_ticks}), \
+                    patch("shutil.which", return_value="/dotnet"):
+                self.assertEqual(main(args), 250)
+                self.assertEqual(main(args + ["--checkpoint-ticks", "125"]), 125)
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as result:
+                    main(args + ["--checkpoint-ticks", "24"])
+                self.assertEqual(result.exception.code, 2)
+
+
+class MatrixVerificationTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.viewer = Path(folder.name)
+        self.summary = {"version": 1, "intervals": [2, 4], "maxTicks": 300,
+                        "buildSha256": {"OpenRA.dll": "a" * 64},
+                        "opponent": "normal", "isolatedBotRandom": True,
+                        "pairs": [{"map": "warwind.oramap", "seed": 42, "status": "completed",
+                                   "commonFollowUpMs": 2000, "runs": []}]}
+        self.pair = self.summary["pairs"][0]
+        for interval, attack in ((2, 100), (4, 200)):
+            run = match(attack, 300)
+            run["version"] = 1
+            run["setup"].update(seed=42, mapUid="a" * 40, opponent="normal/russia/2",
+                                botRandomSeed=-43, botTickInterval=interval)
+            run["observation"].update(exact=True, tickLimit=300)
+            record = {"interval": interval, "mapUid": run["setup"]["mapUid"],
+                      "firstAttackTick": attack, "firstAttackMs": attack * 20,
+                      "observation": run["observation"], "log": f"pair-001/interval-{interval}.json"}
+            self.pair["runs"].append(record)
+            self.write_log(record, run)
+
+    def write_log(self, record, run):
+        path = self.viewer / record["log"]
+        path.parent.mkdir(exist_ok=True)
+        data = json.dumps(run).encode("utf-8")
+        path.write_bytes(data)
+        record["sha256"] = hashlib.sha256(data).hexdigest()
+
+    def verify(self, *flags):
+        (self.viewer / "summary.json").write_text(json.dumps(self.summary), encoding="utf-8")
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            code = main(["--verify-matrix", str(self.viewer), *flags])
+        return code, output.getvalue(), errors.getvalue()
+
+    def test_verifies_portable_matrix_and_exports_csv(self):
+        code, output, errors = self.verify("--csv")
+        self.assertEqual((code, errors), (0, ""))
+        self.assertIn("warwind.oramap,42,completed,verified,2,4,2000,4000,2000", output)
+
+    def test_rejects_modified_log_and_stale_cutoff(self):
+        self.pair["commonFollowUpMs"] += 20
+        code, _, errors = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("First attack or shared cutoff differs", errors)
+
+        record = self.pair["runs"][0]
+        path = self.viewer / record["log"]
+        path.write_bytes(path.read_bytes() + b" ")
+        code, _, errors = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("SHA-256 mismatch", errors)
+
+    def test_reports_valid_partial_log_and_pending_pair(self):
+        record = self.pair["runs"][1]
+        run = json.loads((self.viewer / record["log"]).read_bytes())
+        run["events"] = []
+        run["observation"].update(stopReason="wall_timeout", exact=False, observedThroughTick=170)
+        record.update(observation=run["observation"], firstAttackTick=None, firstAttackMs=None)
+        self.write_log(record, run)
+        self.pair.update(status="incomplete", commonFollowUpMs=None)
+        self.summary["pairs"].append({"map": "blitz.oramap", "seed": 43, "status": "pending"})
+        code, output, errors = self.verify()
+        self.assertEqual((code, errors), (1, ""))
+        self.assertIn("incomplete (verified, no shared cutoff)", output)
+        self.assertIn("pending (no pair)", output)
+
+    def test_rejects_an_external_log_path_before_reading(self):
+        self.pair["runs"][0]["log"] = "../interval-2.json"
+        code, _, errors = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("Log path must be relative to the viewer folder", errors)
+
+    def test_compares_verified_bytes_despite_different_checkpoint_requests(self):
+        self.summary["requestedCheckpointTicks"] = 25
+        self.assertEqual(self.verify()[0], 0)
+        with TemporaryDirectory() as directory:
+            candidate = Path(directory) / "viewer"
+            shutil.copytree(self.viewer, candidate)
+            manifest_path = candidate / "summary.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["requestedCheckpointTicks"] = 250
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            flags = ["--compare-matrices", str(self.viewer), str(candidate)]
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main(flags), 0)
+            self.assertIn("2/2 match logs byte-identical.", output.getvalue())
+
+            record = manifest["pairs"][0]["runs"][1]
+            log = candidate / record["log"]
+            data = log.read_bytes() + b" "
+            log.write_bytes(data)
+            record["sha256"] = hashlib.sha256(data).hexdigest()
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main(flags), 1)
+            self.assertIn("interval 4: different JSON", output.getvalue())
+            self.assertIn("1/2 match logs byte-identical.", output.getvalue())
+
+    def test_retries_only_unfinished_pairs_with_original_settings(self):
+        self.summary["requestedCheckpointTicks"] = 250
+        self.summary["pairs"].extend((
+            {"map": "warwind.oramap", "seed": 43, "status": "failed"},
+            {"map": "blitz.oramap", "seed": 42, "status": "pending"},
+        ))
+        self.verify()
+        source = self.viewer / "summary.json"
+        metadata = source.read_bytes()
+
+        with TemporaryDirectory() as directory:
+            engine = Path(directory)
+            (engine / "ra/v2").mkdir(parents=True)
+            (engine / "bin").mkdir()
+            (engine / "bin/OpenRA.dll").touch()
+            args = [str(engine), "--content", str(engine), "--output", str(engine),
+                    "--retry-matrix", str(self.viewer), "--timeout", "90"]
+            with patch.dict(main.__globals__, {"run_matrix": Mock(return_value=0)}) as context, \
+                    patch("shutil.which", return_value="/dotnet"):
+                self.assertEqual(main(args), 0)
+                config, pairs, source_hash = context["run_matrix"].call_args.args
+            self.assertEqual(pairs, [("warwind.oramap", 43), ("blitz.oramap", 42)])
+            self.assertEqual(source_hash, hashlib.sha256(metadata).hexdigest())
+            self.assertEqual((config.intervals, config.opponent, config.max_ticks, config.timeout),
+                             ([2, 4], "normal", 300, 90))
+            self.assertTrue(config.isolate_bot_random)
+            self.assertEqual(config.checkpoint_ticks, 250)
+            self.assertEqual(source.read_bytes(), metadata)
+
+            errors = io.StringIO()
+            with redirect_stderr(errors), self.assertRaises(SystemExit) as error:
+                main(args + ["--seed", "45"])
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("inherits the map, seed, intervals", errors.getvalue())
+
+            self.pair["runs"][0]["sha256"] = "0" * 64
+            source.write_text(json.dumps(self.summary), encoding="utf-8")
+            errors = io.StringIO()
+            with redirect_stderr(errors), self.assertRaises(SystemExit) as error:
+                main(args)
+            self.assertEqual(error.exception.code, 1)
+            self.assertIn("warwind.oramap seed 42 cannot be skipped: SHA-256 mismatch", errors.getvalue())

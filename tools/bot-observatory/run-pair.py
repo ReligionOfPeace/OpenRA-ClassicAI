@@ -2,12 +2,13 @@
 """Run two local OpenRA skirmishes with one changed bot cadence."""
 
 import argparse
+import csv
 from dataclasses import dataclass
 import hashlib
 import json
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,8 @@ from benchmark_map import MAP_NAME, wave_schedule, write_benchmark_map
 
 MILESTONES = ("production_building", "combat_unit", "attack_order", "enemy_contact")
 PROFILE = Path(__file__).with_name("blitz.settings.yaml")
+CHECKPOINT_ENV = "OPENRA_OBSERVATORY_CHECKPOINT_TICKS"
+OPPONENTS = ("rush", "normal", "turtle", "naval")
 
 
 @dataclass(frozen=True)
@@ -108,6 +111,8 @@ def run_match(args, session, interval, profile):
                OPENRA_OBSERVATORY_SPAWN="1", OPENRA_OBSERVATORY_INTERVAL=str(interval),
                OPENRA_OBSERVATORY_AUTOSTOP="1", OPENRA_OBSERVATORY_MAX_TICKS=str(args.max_ticks),
                OPENRA_OBSERVATORY_BOT_RANDOM="isolated" if isolate_bot_random else "shared")
+    if args.checkpoint_ticks is not None:
+        env[CHECKPOINT_ENV] = str(args.checkpoint_ticks)
     command = [
         args.dotnet, str(args.engine.resolve() / "bin/OpenRA.dll"), "Engine.EngineDir=..",
         f"Engine.SupportDir={support}", "Game.Mod=ra-classic", f"Launch.Map={profile.map_name}",
@@ -175,7 +180,7 @@ def combat_window(matches):
     return attacks, follow_ups, common_ms
 
 
-def print_comparison(a, b, benchmark_limit=None):
+def validate_pair_controls(a, b):
     controls = [
         ({k: v for k, v in match["setup"].items() if k != "botTickInterval"},
          match["observation"].get("tickLimit"))
@@ -184,15 +189,21 @@ def print_comparison(a, b, benchmark_limit=None):
     if controls[0] != controls[1]:
         raise RuntimeError("The exported control settings differ. Inspect the two JSON logs.")
 
-    observations = [match["observation"] for match in (a, b)]
+
+def pair_completed(matches, benchmark_limit=None):
+    observations = [match["observation"] for match in matches]
     if benchmark_limit is None:
-        stopped_as_planned = all(observation["stopReason"] in
-                                 {"match_ended", "milestones_complete", "tick_limit"} for observation in observations)
-    else:
-        stopped_as_planned = all(observation["stopReason"] == "tick_limit" and observation["exact"] and
-                                 observation["observedThroughTick"] == benchmark_limit for observation in observations)
-        if not stopped_as_planned:
-            print(f"Both benchmark runs must reach simulation tick {benchmark_limit}.")
+        return all(observation["stopReason"] in
+                   {"match_ended", "milestones_complete", "tick_limit"} for observation in observations)
+    return all(observation["stopReason"] == "tick_limit" and observation["exact"] and
+               observation["observedThroughTick"] == benchmark_limit for observation in observations)
+
+
+def print_comparison(a, b, benchmark_limit=None):
+    validate_pair_controls(a, b)
+    stopped_as_planned = pair_completed((a, b), benchmark_limit)
+    if benchmark_limit is not None and not stopped_as_planned:
+        print(f"Both benchmark runs must reach simulation tick {benchmark_limit}.")
     for milestone in MILESTONES:
         values = []
         for match in (a, b):
@@ -301,21 +312,246 @@ def run_session(args, session):
     return print_comparison(*matches, benchmark_limit), matches
 
 
+def read_matrix_log(viewer, record):
+    relative = record["log"]
+    path = PurePosixPath(relative)
+    if path.is_absolute() or ".." in path.parts or "\\" in relative or ":" in relative:
+        raise ValueError(f"Log path must be relative to the viewer folder ({relative!r}).")
+    log = (viewer / path).resolve()
+    if not log.is_relative_to(viewer):
+        raise ValueError(f"Log path leaves the viewer folder ({relative!r}).")
+    data = log.read_bytes()
+    if hashlib.sha256(data).hexdigest() != record["sha256"]:
+        raise ValueError(f"SHA-256 mismatch for {relative!r}.")
+    match = json.loads(data)
+    if not isinstance(match, dict) or match.get("version") != 1:
+        raise ValueError(f"Expected a version 1 match log in {relative!r}.")
+    return match
+
+
+def verify_matrix_pair(viewer, summary, pair):
+    records = pair["runs"]
+    intervals = summary["intervals"]
+    if len(records) != 2 or [record["interval"] for record in records] != intervals:
+        raise ValueError("The pair does not contain the matrix's two bot intervals in order.")
+    matches = [read_matrix_log(viewer, record) for record in records]
+    validate_pair_controls(*matches)
+
+    expected_limit = summary["maxTicks"] or None
+    opponent = summary["opponent"]
+    bot_seed = ~pair["seed"] if summary["isolatedBotRandom"] else None
+    for record, match in zip(records, matches):
+        setup, observation = match["setup"], match["observation"]
+        actual = (setup["seed"], setup["botTickInterval"], setup["mapUid"], setup.get("botRandomSeed"),
+                  setup["opponent"], observation.get("tickLimit"))
+        expected = (pair["seed"], record["interval"], record["mapUid"], bot_seed,
+                    f"{opponent}/russia/2", expected_limit)
+        if actual != expected or observation != record["observation"]:
+            raise ValueError("Match setup or endpoint differs from the matrix summary.")
+        end = observation["observedThroughTick"]
+        timestep = setup["timestepMs"]
+        if (type(end) is not int or end < 0 or type(timestep) is not int or timestep < 1 or
+                any(type(event["tick"]) is not int or not 0 <= event["tick"] <= end for event in match["events"])):
+            raise ValueError("Invalid match timestep, milestone, or observation tick.")
+        if (observation["stopReason"] == "tick_limit" and
+                (observation["exact"] is not True or end != expected_limit)):
+            raise ValueError("Recorded tick-limit endpoint is not exact.")
+
+    benchmark_limit = expected_limit if opponent == "observatory-fixed" else None
+    expected_status = "completed" if pair_completed(matches, benchmark_limit) else "incomplete"
+    if pair["status"] != expected_status:
+        raise ValueError("Pair status differs from the recorded stop reasons.")
+    attacks, _, cutoff = combat_window(matches)
+    attack_ms = [None if attack is None else attack * match["setup"]["timestepMs"]
+                 for attack, match in zip(attacks, matches)]
+    if (attacks != [record["firstAttackTick"] for record in records] or
+            attack_ms != [record["firstAttackMs"] for record in records] or cutoff != pair["commonFollowUpMs"]):
+        raise ValueError("First attack or shared cutoff differs from the recorded endpoint.")
+    return attack_ms, cutoff
+
+
+def parse_matrix_summary(data):
+    summary = json.loads(data)
+    if not isinstance(summary, dict) or summary.get("version") != 1:
+        raise ValueError("Expected a version 1 matrix summary.")
+    pairs, intervals = summary["pairs"], summary["intervals"]
+    if (not isinstance(pairs, list) or not pairs or not isinstance(intervals, list) or len(intervals) != 2 or
+            any(type(interval) is not int or interval < 1 for interval in intervals) or intervals[0] == intervals[1]):
+        raise ValueError("Expected two distinct bot intervals and at least one matrix pair.")
+    return summary
+
+
+def read_matrix_summary(viewer):
+    return parse_matrix_summary((viewer / "summary.json").read_bytes())
+
+
+def matrix_pair_key(pair):
+    map_name, seed = pair["map"], pair["seed"]
+    if (not isinstance(map_name, str) or not re.fullmatch(r"[a-z0-9-]+\.oramap", map_name) or
+            type(seed) is not int or not -(2 ** 31) <= seed < 2 ** 31):
+        raise ValueError("Invalid map filename or seed.")
+    return map_name, seed
+
+
+def verify_matrix(argv):
+    parser = argparse.ArgumentParser(description="Verify a saved Bot Observatory matrix without launching OpenRA.")
+    parser.add_argument("--verify-matrix", type=Path, required=True, metavar="VIEWER_FOLDER")
+    parser.add_argument("--csv", action="store_true", help="Write one CSV row per pair to standard output")
+    args = parser.parse_args(argv)
+    viewer = args.verify_matrix.resolve()
+    try:
+        summary = read_matrix_summary(viewer)
+    except (OSError, KeyError, ValueError) as error:
+        parser.exit(1, f"{viewer}: {error}\n")
+    pairs, intervals = summary["pairs"], summary["intervals"]
+
+    writer = csv.writer(sys.stdout, lineterminator="\n") if args.csv else None
+    if writer:
+        writer.writerow(("map", "seed", "status", "integrity", "interval_a", "interval_b",
+                         "first_attack_a_ms", "first_attack_b_ms", "shared_cutoff_ms"))
+    seen = set()
+    all_complete = True
+    for index, pair in enumerate(pairs, 1):
+        label = f"Pair {index}"
+        identity = (None, None)
+        try:
+            identity = matrix_pair_key(pair)
+            map_name, seed = identity
+            label = f"{map_name} seed {seed}"
+            status = pair["status"]
+            if (map_name, seed) in seen:
+                raise ValueError("Duplicate map and seed.")
+            seen.add((map_name, seed))
+            if status in {"completed", "incomplete"}:
+                attacks, cutoff = verify_matrix_pair(viewer, summary, pair)
+                integrity = "verified"
+            elif status in {"pending", "running", "failed", "interrupted"}:
+                attacks, cutoff, integrity = (None, None), None, "no pair"
+            else:
+                raise ValueError("Unknown matrix pair status.")
+        except (OSError, KeyError, TypeError, AttributeError, ValueError, RuntimeError) as error:
+            print(f"{label}: {error}", file=sys.stderr)
+            all_complete = False
+            if writer:
+                writer.writerow((*identity, "invalid", "failed", *intervals, None, None, None))
+            continue
+
+        all_complete &= status == "completed"
+        if writer:
+            writer.writerow((map_name, seed, status, integrity, *intervals, *attacks, cutoff))
+        else:
+            cutoff_text = "no shared cutoff" if cutoff is None else f"{cutoff / 1000:.2f} s shared cutoff"
+            if status == "incomplete" and cutoff is not None:
+                cutoff_text += " (provisional)"
+            detail = f"{integrity}, {cutoff_text}" if integrity == "verified" else integrity
+            print(f"{label}: {status} ({detail})")
+    return 0 if all_complete else 1
+
+
+def complete_matrix_pairs(viewer, summary):
+    pairs = {}
+    for pair in summary["pairs"]:
+        key = matrix_pair_key(pair)
+        name = f"{key[0]} seed {key[1]}"
+        if key in pairs or pair["status"] != "completed":
+            raise ValueError(f"{name} must occur once and be completed.")
+        try:
+            verify_matrix_pair(viewer, summary, pair)
+        except (OSError, KeyError, TypeError, AttributeError, ValueError, RuntimeError) as error:
+            raise ValueError(f"{name}: {error}") from error
+        pairs[key] = pair
+    return pairs
+
+
+def compare_matrices(argv):
+    parser = argparse.ArgumentParser(description="Check whether two complete matrices have byte-identical match logs.")
+    parser.add_argument("--compare-matrices", type=Path, nargs=2, required=True, metavar=("BASELINE", "CANDIDATE"))
+    args = parser.parse_args(argv)
+    folders = [folder.resolve() for folder in args.compare_matrices]
+    try:
+        baseline, candidate = [read_matrix_summary(folder) for folder in folders]
+        if not baseline["buildSha256"] or not candidate["buildSha256"]:
+            raise ValueError("Both matrices must record engine build hashes.")
+        controls = ("buildSha256", "intervals", "maxTicks", "opponent", "isolatedBotRandom")
+        changed = [key for key in controls if baseline[key] != candidate[key]]
+        if changed:
+            raise ValueError("Matrix settings differ: " + ", ".join(changed))
+        a, b = [complete_matrix_pairs(folder, summary) for folder, summary in zip(folders, (baseline, candidate))]
+        if a.keys() != b.keys():
+            raise ValueError("The matrices do not contain the same map and seed pairs.")
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        parser.exit(1, f"Could not compare matrices: {error}\n")
+
+    identical = 0
+    for (map_name, seed), pair in a.items():
+        for reference, comparison in zip(pair["runs"], b[(map_name, seed)]["runs"]):
+            same = reference["sha256"] == comparison["sha256"]
+            identical += same
+            result = "byte-identical" if same else "different JSON"
+            print(f"{map_name} seed {seed}, interval {reference['interval']}: {result}")
+    total = 2 * len(a)
+    print(f"{identical}/{total} match logs byte-identical.")
+    return 0 if identical == total else 1
+
+
+def prepare_matrix_retry(args):
+    viewer = args.retry_matrix.resolve()
+    data = (viewer / "summary.json").read_bytes()
+    summary = parse_matrix_summary(data)
+    opponent = summary["opponent"]
+    if opponent not in (*OPPONENTS, "observatory-fixed"):
+        raise ValueError("The source matrix has an unknown opponent profile.")
+    if type(summary["maxTicks"]) is not int or type(summary["isolatedBotRandom"]) is not bool:
+        raise ValueError("The source matrix is missing valid tick-limit or random-stream settings.")
+
+    args.benchmark = opponent == "observatory-fixed"
+    args.opponent = None if args.benchmark else opponent
+    args.intervals = summary["intervals"]
+    args.max_ticks = summary["maxTicks"]
+    args.isolate_bot_random = summary["isolatedBotRandom"]
+    checkpoint = summary.get("requestedCheckpointTicks")
+    if checkpoint is not None and (type(checkpoint) is not int or not 25 <= checkpoint < 2 ** 31):
+        raise ValueError("The source matrix has an invalid checkpoint interval.")
+    if args.checkpoint_ticks is None:
+        args.checkpoint_ticks = checkpoint
+
+    seen = set()
+    unfinished = []
+    for pair in summary["pairs"]:
+        map_name, seed = matrix_pair_key(pair)
+        key = (map_name, seed)
+        if key in seen or args.benchmark and map_name != MAP_NAME:
+            raise ValueError(f"Unexpected or duplicate source pair {map_name} seed {seed}.")
+        seen.add(key)
+        status = pair["status"]
+        if status == "completed":
+            try:
+                verify_matrix_pair(viewer, summary, pair)
+            except (OSError, KeyError, TypeError, AttributeError, ValueError, RuntimeError) as error:
+                raise ValueError(f"{map_name} seed {seed} cannot be skipped: {error}") from error
+        elif status in {"incomplete", "pending", "running", "failed", "interrupted"}:
+            unfinished.append((None if args.benchmark else map_name, seed))
+        else:
+            raise ValueError(f"Unknown source status for {map_name} seed {seed}.")
+    return unfinished, hashlib.sha256(data).hexdigest()
+
+
 def write_matrix_summary(viewer, summary):
     temporary = viewer / "summary.json.tmp"
     temporary.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     temporary.replace(viewer / "summary.json")
 
 
-def run_matrix(args):
+def run_matrix(args, launches=None, retry_of=None):
     root = Path(tempfile.mkdtemp(prefix="matrix-", dir=args.output.resolve()))
     viewer = root / "viewer"
     viewer.mkdir()
     print(f"Matrix output: {root}", flush=True)
-    launches = [
-        (map_name, seed) for map_name in (args.maps or [args.map])
-        for seed in (args.seeds or [args.seed])
-    ]
+    if launches is None:
+        launches = [
+            (map_name, seed) for map_name in (args.maps or [args.map])
+            for seed in (args.seeds or [args.seed])
+        ]
     summary = {
         "version": 1,
         "buildSha256": {
@@ -326,6 +562,7 @@ def run_matrix(args):
         },
         "intervals": args.intervals, "maxTicks": args.max_ticks, "timeoutSeconds": args.timeout,
         "retryTimeoutSeconds": args.retry_timeout,
+        "requestedCheckpointTicks": args.checkpoint_ticks,
         "opponent": "observatory-fixed" if args.benchmark else args.opponent or "normal",
         "isolatedBotRandom": args.benchmark or args.isolate_bot_random,
         "pairs": [
@@ -334,6 +571,8 @@ def run_matrix(args):
             for index, (map_name, seed) in enumerate(launches, 1)
         ],
     }
+    if retry_of is not None:
+        summary["retryOfSha256"] = retry_of
     write_matrix_summary(viewer, summary)
     for entry, (map_name, seed) in zip(summary["pairs"], launches):
         session = root / entry["directory"]
@@ -394,21 +633,30 @@ def run_matrix(args):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if "--compare-matrices" in argv:
+        return compare_matrices(argv)
+    if "--verify-matrix" in argv:
+        return verify_matrix(argv)
     if "--compare-logs" in argv:
         return compare_logs(argv)
 
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog="To compare saved matches without running OpenRA, use --compare-logs A.json B.json.",
+        epilog="For saved data, use --compare-logs A.json B.json, --verify-matrix VIEWER_FOLDER, "
+        "or --compare-matrices BASELINE CANDIDATE.",
     )
     parser.add_argument("engine", type=Path, help="Path to the built OpenRA-ClassicAI checkout")
     parser.add_argument("--content", type=Path, required=True, help="OpenRA Content directory containing ra/v2")
     parser.add_argument("--output", type=Path, required=True, help="Parent directory for the two runs")
     seeds = parser.add_mutually_exclusive_group()
-    seeds.add_argument("--seed", type=int, default=42)
+    seeds.add_argument("--seed", type=int)
     seeds.add_argument("--seeds", nargs="+", type=int, metavar="SEED", help="Record a pair for each listed seed")
-    parser.add_argument("--intervals", nargs=2, type=int, default=[2, 4], metavar=("A", "B"))
+    parser.add_argument("--intervals", nargs=2, type=int, metavar=("A", "B"))
+    parser.add_argument("--retry-matrix", type=Path, metavar="VIEWER_FOLDER",
+                        help="Record only unfinished pairs from a saved matrix into a new folder")
     parser.add_argument("--timeout", type=int, default=360, help="Maximum wall-clock seconds per match")
+    parser.add_argument("--checkpoint-ticks", type=int, metavar="TICKS",
+                        help="Request an export checkpoint interval of at least 25 ticks")
     parser.add_argument("--retry-timeout", type=int, metavar="SECONDS",
                         help="Retry a matrix pair once after a recorded timeout, using a longer limit")
     parser.add_argument("--benchmark", action="store_true", help="Use the fixed opponent on Observatory Range")
@@ -417,14 +665,32 @@ def main(argv=None):
     maps = parser.add_mutually_exclusive_group()
     maps.add_argument("--map", metavar="MAP.oramap", help="Use a stock Red Alert map instead of Blitz")
     maps.add_argument("--maps", nargs="+", metavar="MAP.oramap", help="Record a pair on each listed stock map")
-    parser.add_argument("--opponent", choices=("rush", "normal", "turtle", "naval"),
+    parser.add_argument("--opponent", choices=OPPONENTS,
                         help="Change the Soviet opponent profile for both skirmishes")
     parser.add_argument("--max-ticks", type=int,
                         help="Stop at this simulation tick. Defaults to 12000 for the benchmark and matrix, or zero otherwise.")
     parser.add_argument("--dotnet", default="dotnet", help="Path to the .NET executable")
     parser.add_argument("--platform", help="Optional OpenRA platform assembly name")
     args = parser.parse_args(argv)
-    if args.retry_timeout is not None and (not (args.seeds or args.maps) or args.retry_timeout <= args.timeout):
+    if args.checkpoint_ticks is not None and not 25 <= args.checkpoint_ticks < 2 ** 31:
+        parser.error("--checkpoint-ticks must be between 25 and 2147483647.")
+    retry_inputs = None
+    if args.retry_matrix is not None:
+        if (args.map or args.maps or args.seed is not None or args.seeds or args.intervals or
+                args.opponent or args.benchmark or args.isolate_bot_random or args.max_ticks is not None):
+            parser.error("--retry-matrix inherits the map, seed, intervals, opponent, random stream, and tick limit.")
+        try:
+            retry_inputs = prepare_matrix_retry(args)
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            parser.exit(1, f"{args.retry_matrix}: {error}\n")
+    args.seed = 42 if args.seed is None else args.seed
+    args.intervals = args.intervals or [2, 4]
+
+    if args.checkpoint_ticks is None:
+        inherited = os.environ.get(CHECKPOINT_ENV, "").strip().removeprefix("+").lstrip("0")
+        if re.fullmatch(r"[0-9]{1,10}", inherited) and 25 <= int(inherited) < 2 ** 31:
+            args.checkpoint_ticks = int(inherited)
+    if args.retry_timeout is not None and (not (args.seeds or args.maps or args.retry_matrix) or args.retry_timeout <= args.timeout):
         parser.error("--retry-timeout requires matrix mode and a limit greater than --timeout.")
     if args.benchmark and (args.map or args.maps or args.opponent):
         parser.error("The fixed benchmark has its own map and opponent.")
@@ -453,7 +719,12 @@ def main(argv=None):
         parser.error(f"Could not find the .NET executable {args.dotnet}.")
     args.dotnet = str(Path(dotnet).resolve())
 
+    if retry_inputs is not None and not retry_inputs[0]:
+        print("All source pairs are complete and verified.")
+        return 0
     args.output.mkdir(parents=True, exist_ok=True)
+    if retry_inputs is not None:
+        return run_matrix(args, *retry_inputs)
     if args.seeds or args.maps:
         return run_matrix(args)
     session = Path(tempfile.mkdtemp(prefix=f"seed-{args.seed}-", dir=args.output.resolve()))
