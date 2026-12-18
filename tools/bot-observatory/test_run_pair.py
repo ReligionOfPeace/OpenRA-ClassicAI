@@ -288,6 +288,17 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Completed match endpoint is not exact", errors)
 
+    def test_rejects_tick_limit_stop_when_no_limit_was_configured(self):
+        self.summary["maxTicks"] = 0
+        for record in self.pair["runs"]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            run["observation"].pop("tickLimit")
+            record["observation"] = run["observation"]
+            self.write_log(record, run)
+        code, _, errors = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("endpoint is inconsistent with the configured tick limit", errors)
+
     def test_rejects_an_external_log_path_before_reading(self):
         self.pair["runs"][0]["log"] = "../interval-2.json"
         code, _, errors = self.verify()

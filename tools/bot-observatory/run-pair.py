@@ -356,7 +356,8 @@ def verify_matrix_pair(viewer, summary, pair):
         reason = observation["stopReason"]
         if reason in PLANNED_STOPS and observation["exact"] is not True:
             raise ValueError("Completed match endpoint is not exact.")
-        if expected_limit is not None and (end > expected_limit or reason == "tick_limit" and end != expected_limit):
+        if ((expected_limit is not None and end > expected_limit) or
+                (reason == "tick_limit" and end != expected_limit)):
             raise ValueError("The endpoint is inconsistent with the configured tick limit.")
 
     benchmark_limit = expected_limit if opponent == "observatory-fixed" else None
