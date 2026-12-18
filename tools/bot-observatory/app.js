@@ -43,6 +43,7 @@ const optionalControls = {
 const stopReasons = {
   in_progress: 'Recording in progress',
   match_ended: 'Match ended',
+  objectives_resolved: 'Objectives resolved',
   milestones_complete: 'All milestones recorded',
   tick_limit: 'Simulation tick limit reached',
   wall_timeout: 'Wall-clock timeout',
@@ -83,6 +84,9 @@ function validateRun(run) {
       : typeof value === 'string' && value.trim();
     if (!valid) throw new Error('Invalid ' + label + '.');
   }
+  if (run.setup.stopAtObjectives !== undefined && typeof run.setup.stopAtObjectives !== 'boolean') {
+    throw new Error('Invalid objective-stopping setting.');
+  }
   const options = run.setup.lobbyOptions;
   if (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options) ||
       Object.values(options).some(value => typeof value !== 'string'))) {
@@ -97,6 +101,8 @@ function validateRun(run) {
   if (observation !== undefined && (!observation ||
       !Number.isSafeInteger(observation.observedThroughTick) || observation.observedThroughTick < 0 ||
       typeof observation.exact !== 'boolean' || !Object.hasOwn(stopReasons, observation.stopReason) ||
+      (observation.stopReason === 'objectives_resolved' &&
+        (!observation.exact || run.setup.stopAtObjectives !== true)) ||
       (observation.tickLimit !== undefined && (!Number.isSafeInteger(observation.tickLimit) || observation.tickLimit < 1)) ||
       run.events.some(event => event.tick > observation.observedThroughTick))) {
     throw new Error('The observation metadata is invalid.');
@@ -138,6 +144,7 @@ function setupDifferences(a, b) {
   }
   for (const key of Object.keys(setup)) compare(key, a[key], b[key]);
   for (const [key, label] of Object.entries(optionalControls)) compare(label, a[key], b[key]);
+  compare('objective stopping', a.stopAtObjectives ?? false, b.stopAtObjectives ?? false);
   const optionsA = a.lobbyOptions ?? {};
   const optionsB = b.lobbyOptions ?? {};
   const optionIds = new Set([...Object.keys(optionsA), ...Object.keys(optionsB)]);
@@ -368,6 +375,8 @@ matrixFolder.addEventListener('change', async () => {
     const summary = JSON.parse(await manifest.text());
     if (summary?.version !== 1 || !Array.isArray(summary.pairs))
       throw new Error('Expected a version 1 matrix summary.');
+    if (summary.stopAtObjectives !== undefined && typeof summary.stopAtObjectives !== 'boolean')
+      throw new Error('Invalid objective-stopping setting in the matrix summary.');
     if (version !== matrixVersion) return;
 
     matrixPair.replaceChildren();
@@ -382,12 +391,13 @@ matrixFolder.addEventListener('change', async () => {
       const cutoff = matrixTime(entry.commonFollowUpMs);
       const label = map + ' · seed ' + entry.seed + ' · ' + (cutoff ? cutoff + ' shared cutoff' : 'No shared cutoff');
       cell(matrixPair, 'option', label).value = String(matrixPairs.length);
-      matrixPairs.push({entry, files: pairFiles});
+      matrixPairs.push({entry, files: pairFiles, stopAtObjectives: summary.stopAtObjectives ?? false});
     }
     matrixPair.value = '';
     matrixPicker.hidden = !matrixPairs.length;
     matrixOverview.hidden = !matrixRows.children.length;
     matrixContext.textContent = [
+      summary.stopAtObjectives === true ? 'Stop at objectives' : '',
       typeof summary.opponent === 'string' ? 'Opponent ' + summary.opponent : '',
       Number.isSafeInteger(summary.maxTicks) && summary.maxTicks > 0 ? 'Tick limit ' + summary.maxTicks.toLocaleString() : '',
       Number.isSafeInteger(summary.requestedCheckpointTicks) && summary.requestedCheckpointTicks >= 25
@@ -425,7 +435,7 @@ matrixPair.addEventListener('change', async () => {
   if (!matrixPair.value) return;
   const pair = matrixPairs[Number(matrixPair.value)];
   if (!pair) return;
-  const {entry, files} = pair;
+  const {entry, files, stopAtObjectives} = pair;
   const versions = loadVersions.map((_, index) => ++loadVersions[index]);
   const version = matrixVersion;
   const isCurrent = () => version === matrixVersion && versions.every((value, index) => value === loadVersions[index]);
@@ -436,6 +446,8 @@ matrixPair.addEventListener('change', async () => {
     if (loaded.some((run, index) => run.setup.seed !== entry.seed ||
         run.setup.mapUid !== entry.runs[index].mapUid || run.setup.botTickInterval !== entry.runs[index].interval))
       throw new Error('The logs do not match the matrix seed, map, or bot intervals.');
+    if (loaded.some(run => (run.setup.stopAtObjectives ?? false) !== stopAtObjectives))
+      throw new Error('The objective-stopping setting differs from the matrix summary.');
     checkMatrixTiming(entry, loaded);
     for (const [index, run] of loaded.entries()) {
       runs[index] = run;

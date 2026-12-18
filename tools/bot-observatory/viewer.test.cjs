@@ -70,6 +70,20 @@ test('viewer loads a historical match through the file input', async () => {
   assert.match(ui.byId('status').contents, /imported/i);
 });
 
+test('viewer identifies an exact objective endpoint and requires recorded opt-in', async () => {
+  const ui = viewer();
+  const run = ui.sample();
+  run.setup.stopAtObjectives = true;
+  run.observation.stopReason = 'objectives_resolved';
+  await ui.load(run);
+  assert.equal(ui.byId('error').contents, '');
+  assert.match(ui.byId('comparison').contents, /Objectives resolved/);
+
+  delete run.setup.stopAtObjectives;
+  await ui.load(run);
+  assert.match(ui.byId('error').contents, /observation metadata is invalid/);
+});
+
 test('import rejects events beyond the observation cutoff and retains the previous run', async () => {
   const ui = viewer();
   const run = ui.sample();
@@ -255,6 +269,15 @@ test('matrix picker loads both logs and excludes missing and incomplete entries'
   selector.value = '0';
   await selector.listeners.get('change')();
   assert.match(ui.byId('matrix-status').contents, /The shared cutoff differs from the matrix summary/);
+  assert.match(ui.byId('comparison').contents, /Matrix Run B/);
+
+  summary.pairs[1].commonFollowUpMs -= 20;
+  summary.stopAtObjectives = true;
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-context').contents, /Stop at objectives/);
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /objective-stopping setting differs from the matrix summary/);
   assert.match(ui.byId('comparison').contents, /Matrix Run B/);
 });
 

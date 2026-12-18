@@ -78,6 +78,7 @@ namespace OpenRA.Mods.Common.Traits
 		readonly List<MissionObjective> objectives = [];
 		readonly Player player;
 		public IReadOnlyList<MissionObjective> Objectives => objectives;
+		internal bool GameOverScheduled { get; private set; }
 
 		Player[] enemies;
 		Player[] allies;
@@ -166,6 +167,7 @@ namespace OpenRA.Mods.Common.Traits
 			var gameOver = player.World.Players.All(p => p.NonCombatant || p.WinState != WinState.Undefined || !p.HasObjectives);
 			if (gameOver)
 			{
+				GameOverScheduled = true;
 				Game.RunAfterDelay(Info.GameOverDelay, () =>
 				{
 					if (Game.IsCurrentWorld(player.World))
