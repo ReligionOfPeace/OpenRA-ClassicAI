@@ -330,11 +330,12 @@ const matrixStates = new Map([
   ['pending', 'Pending'],
 ]);
 
-function renderBatchRow(entry, map, available) {
+function renderBatchRow(entry, map, available, attempt) {
   const row = document.createElement('tr');
   matrixRows.append(row);
   const mapCell = cell(row, 'th', map);
   mapCell.setAttribute('scope', 'row');
+  if (attempt) cell(mapCell, 'small', attempt);
   cell(row, 'td', entry.seed);
   const status = entry.status === 'completed' && !available
     ? 'Missing logs' : matrixStates.get(entry.status) ?? 'Unknown status';
@@ -364,6 +365,21 @@ function renderBatchRow(entry, map, available) {
     ? cutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
     : entry.status === 'completed' || entry.status === 'incomplete' ? 'Unavailable' : '—';
   cell(row, 'td', cutoffText);
+}
+
+function addMatrixPair(entry, map, attempt, files, stopAtObjectives) {
+  const pairFiles = Array.isArray(entry.runs) ? entry.runs.map(run => files.get(run?.log)) : [];
+  const available = pairFiles.length === 2 && pairFiles.every(Boolean);
+  renderBatchRow(entry, map, available, attempt);
+
+  const incomplete = entry.status === 'incomplete';
+  if ((!incomplete && entry.status !== 'completed') || !available) return;
+  const cutoff = matrixTime(entry.commonFollowUpMs);
+  const coverage = cutoff ? cutoff + (incomplete ? ' provisional cutoff' : ' shared cutoff') : 'No shared cutoff';
+  const label = [map + ' · seed ' + entry.seed, attempt, incomplete ? 'Incomplete' : '', coverage]
+    .filter(Boolean).join(' · ');
+  cell(matrixPair, 'option', label).value = String(matrixPairs.length);
+  matrixPairs.push({entry, files: pairFiles, stopAtObjectives, attempt});
 }
 
 matrixFolder.addEventListener('click', () => {
@@ -399,16 +415,25 @@ matrixFolder.addEventListener('change', async () => {
     for (const entry of summary.pairs) {
       if (typeof entry?.map !== 'string' || !Number.isSafeInteger(entry.seed)) continue;
       const map = entry.map.replace(/\.oramap$/, '');
-      const pairFiles = Array.isArray(entry.runs) ? entry.runs.map(run => files.get(run?.log)) : [];
-      const available = pairFiles.length === 2 && pairFiles.every(Boolean);
-      renderBatchRow(entry, map, available);
-      const incomplete = entry.status === 'incomplete';
-      if ((!incomplete && entry.status !== 'completed') || !available) continue;
-      const cutoff = matrixTime(entry.commonFollowUpMs);
-      const coverage = cutoff ? cutoff + (incomplete ? ' provisional cutoff' : ' shared cutoff') : 'No shared cutoff';
-      const label = [map + ' · seed ' + entry.seed, incomplete ? 'Incomplete' : '', coverage].filter(Boolean).join(' · ');
-      cell(matrixPair, 'option', label).value = String(matrixPairs.length);
-      matrixPairs.push({entry, files: pairFiles, stopAtObjectives: summary.stopAtObjectives ?? false});
+      const stopAtObjectives = summary.stopAtObjectives ?? false;
+      const hasLogs = attempt => attempt?.status === 'incomplete' && Array.isArray(attempt.runs);
+      const source = hasLogs(entry.sourceAttempt);
+      const first = hasLogs(entry.firstAttempt);
+      const retryFailed = typeof entry.retryError === 'string';
+      const hasPairFiles = runs => Array.isArray(runs) && runs.length === 2 && runs.every(run => files.has(run?.log));
+      const archivedFallback = retryFailed && first && hasPairFiles(entry.firstAttempt.runs) &&
+        !(entry.status === 'incomplete' && hasPairFiles(entry.runs));
+      if (source)
+        addMatrixPair({...entry.sourceAttempt, seed: entry.seed}, map, 'Source attempt', files, stopAtObjectives);
+      if (first && (!retryFailed || archivedFallback)) {
+        addMatrixPair({...entry.firstAttempt, seed: entry.seed, retryError: entry.retryError},
+          map, 'First attempt', files, stopAtObjectives);
+      }
+      if (!archivedFallback || entry.status !== 'incomplete') {
+        const attempt = retryFailed && entry.status === 'incomplete' ? 'First attempt'
+          : source || first ? 'Retry' : '';
+        addMatrixPair(entry, map, attempt, files, stopAtObjectives);
+      }
     }
     matrixPair.value = '';
     matrixPicker.hidden = !matrixPairs.length;
@@ -472,7 +497,7 @@ matrixPair.addEventListener('change', async () => {
   }
   const pair = matrixPairs[Number(matrixPair.value)];
   if (!pair) return;
-  const {entry, files, stopAtObjectives} = pair;
+  const {entry, files, stopAtObjectives, attempt} = pair;
   const versions = loadVersions.map((_, index) => ++loadVersions[index]);
   const version = matrixVersion;
   const isCurrent = () => version === matrixVersion && versions.every((value, index) => value === loadVersions[index]);
@@ -497,7 +522,7 @@ matrixPair.addEventListener('change', async () => {
     usingExample = [false, false];
     incompletePair = entry.status === 'incomplete';
     const retryStatus = typeof entry.retryError === 'string' ? 'Retry failed. Showing the first attempt. ' : '';
-    matrixStatus.textContent = (incompletePair ? 'Incomplete pair. ' : '') + retryStatus +
+    matrixStatus.textContent = (attempt ? attempt + '. ' : '') + (incompletePair ? 'Incomplete pair. ' : '') + retryStatus +
       'Loaded ' + files.map(file => file.name).join(' and ') + '.' +
       (results.every(result => result.checksumVerified) ? ' Log checksums verified.' :
         entry.runs.some(record => record.sha256) && !globalThis.crypto?.subtle

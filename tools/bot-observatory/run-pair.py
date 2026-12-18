@@ -317,7 +317,7 @@ def run_session(args, session):
     return print_comparison(*matches, benchmark_limit), matches
 
 
-def read_matrix_log(viewer, record):
+def read_matrix_log_bytes(viewer, record):
     relative = record["log"]
     path = PurePosixPath(relative)
     if path.is_absolute() or ".." in path.parts or "\\" in relative or ":" in relative:
@@ -328,9 +328,13 @@ def read_matrix_log(viewer, record):
     data = log.read_bytes()
     if hashlib.sha256(data).hexdigest() != record["sha256"]:
         raise ValueError(f"SHA-256 mismatch for {relative!r}.")
-    match = json.loads(data)
+    return data
+
+
+def read_matrix_log(viewer, record):
+    match = json.loads(read_matrix_log_bytes(viewer, record))
     if not isinstance(match, dict) or match.get("version") != 1:
-        raise ValueError(f"Expected a version 1 match log in {relative!r}.")
+        raise ValueError(f"Expected a version 1 match log in {record['log']!r}.")
     return match
 
 
@@ -379,6 +383,24 @@ def verify_matrix_pair(viewer, summary, pair):
             attack_ms != [record["firstAttackMs"] for record in records] or cutoff != pair["commonFollowUpMs"]):
         raise ValueError("First attack or shared cutoff differs from the recorded endpoint.")
     return attack_ms, cutoff
+
+
+def verify_archived_attempts(viewer, summary, pair):
+    for key, label in (("firstAttempt", "First attempt"), ("sourceAttempt", "Source attempt")):
+        attempt = pair.get(key)
+        if not isinstance(attempt, dict) or "runs" not in attempt:
+            continue
+        try:
+            if attempt["status"] != "incomplete":
+                raise ValueError("Archived attempt must be incomplete.")
+            if key == "firstAttempt":
+                observations = [record["observation"] for record in attempt["runs"]]
+                if (attempt["observations"] != observations or
+                        not any(observation["stopReason"] == "wall_timeout" for observation in observations)):
+                    raise ValueError("Invalid archived timeout endpoints.")
+            verify_matrix_pair(viewer, summary, {**attempt, "seed": pair["seed"]})
+        except (OSError, KeyError, TypeError, AttributeError, ValueError, RuntimeError) as error:
+            raise ValueError(f"{label}: {error}") from error
 
 
 def parse_matrix_summary(data):
@@ -435,6 +457,7 @@ def verify_matrix(argv):
             if (map_name, seed) in seen:
                 raise ValueError("Duplicate map and seed.")
             seen.add((map_name, seed))
+            verify_archived_attempts(viewer, summary, pair)
             if status in {"completed", "incomplete"}:
                 attacks, cutoff = verify_matrix_pair(viewer, summary, pair)
                 integrity = "verified"
@@ -470,6 +493,7 @@ def complete_matrix_pairs(viewer, summary):
             raise ValueError(f"{name} must occur once and be completed.")
         try:
             verify_matrix_pair(viewer, summary, pair)
+            verify_archived_attempts(viewer, summary, pair)
         except (OSError, KeyError, TypeError, AttributeError, ValueError, RuntimeError) as error:
             raise ValueError(f"{name}: {error}") from error
         pairs[key] = pair
@@ -548,6 +572,7 @@ def prepare_matrix_retry(args):
 
     seen = set()
     unfinished = []
+    source_attempts = {}
     for pair in summary["pairs"]:
         map_name, seed = matrix_pair_key(pair)
         key = (map_name, seed)
@@ -558,13 +583,28 @@ def prepare_matrix_retry(args):
         if status == "completed":
             try:
                 verify_matrix_pair(viewer, summary, pair)
+                verify_archived_attempts(viewer, summary, pair)
             except (OSError, KeyError, TypeError, AttributeError, ValueError, RuntimeError) as error:
                 raise ValueError(f"{map_name} seed {seed} cannot be skipped: {error}") from error
         elif status in {"incomplete", "pending", "running", "failed", "interrupted"}:
-            unfinished.append((None if args.benchmark else map_name, seed))
+            launch = (None if args.benchmark else map_name, seed)
+            unfinished.append(launch)
+            # An interrupted retry may only have logs from an archived attempt.
+            candidates = (pair, pair.get("firstAttempt"), pair.get("sourceAttempt"))
+            for attempt in candidates:
+                if not isinstance(attempt, dict) or attempt.get("status") != "incomplete":
+                    continue
+                try:
+                    verify_matrix_pair(viewer, summary, {**attempt, "seed": seed})
+                except (OSError, KeyError, TypeError, AttributeError, ValueError, RuntimeError) as error:
+                    print(f"{map_name} seed {seed}: source logs could not be archived. {error}",
+                          file=sys.stderr, flush=True)
+                else:
+                    source_attempts[launch] = attempt
+                    break
         else:
             raise ValueError(f"Unknown source status for {map_name} seed {seed}.")
-    return unfinished, hashlib.sha256(data).hexdigest()
+    return unfinished, hashlib.sha256(data).hexdigest(), source_attempts
 
 
 def write_matrix_summary(viewer, summary):
@@ -573,7 +613,37 @@ def write_matrix_summary(viewer, summary):
     temporary.replace(viewer / "summary.json")
 
 
-def run_matrix(args, launches=None, retry_of=None):
+def export_matrix_pair(viewer, session, directory, intervals, matches, passed):
+    attacks, _, cutoff = combat_window(matches)
+    records = []
+    for interval, attack, match in zip(intervals, attacks, matches):
+        source, = (session / f"interval-{interval}").glob("match-*.json")
+        relative = f"{directory}/interval-{interval}.json"
+        destination = viewer / relative
+        destination.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(source, destination)
+        records.append({
+            "interval": interval, "firstAttackTick": attack,
+            "firstAttackMs": None if attack is None else attack * match["setup"]["timestepMs"],
+            "observation": match["observation"], "mapUid": match["setup"]["mapUid"],
+            "log": relative, "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+        })
+    return {"status": "completed" if passed else "incomplete", "commonFollowUpMs": cutoff, "runs": records}
+
+
+def copy_source_attempt(viewer, directory, source, pair):
+    logs = [read_matrix_log_bytes(source, record) for record in pair["runs"]]
+    archived = []
+    for record, data in zip(pair["runs"], logs):
+        relative = f"{directory}/source-attempt/interval-{record['interval']}.json"
+        destination = viewer / relative
+        destination.parent.mkdir(exist_ok=True, parents=True)
+        destination.write_bytes(data)
+        archived.append({**record, "log": relative})
+    return {"status": "incomplete", "commonFollowUpMs": pair["commonFollowUpMs"], "runs": archived}
+
+
+def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
     root = Path(tempfile.mkdtemp(prefix="matrix-", dir=args.output.resolve()))
     viewer = root / "viewer"
     viewer.mkdir()
@@ -606,6 +676,16 @@ def run_matrix(args, launches=None, retry_of=None):
     }
     if retry_of is not None:
         summary["retryOfSha256"] = retry_of
+    if source_attempts:
+        source = args.retry_matrix.resolve()
+        for entry, launch in zip(summary["pairs"], launches):
+            if launch not in source_attempts:
+                continue
+            try:
+                entry["sourceAttempt"] = copy_source_attempt(viewer, entry["directory"], source, source_attempts[launch])
+            except RECORDING_ERRORS as error:
+                print(f"{entry['map']} seed {entry['seed']}: source logs could not be copied. {error}",
+                      file=sys.stderr, flush=True)
     write_matrix_summary(viewer, summary)
     for entry, (map_name, seed) in zip(summary["pairs"], launches):
         session = root / entry["directory"]
@@ -620,6 +700,8 @@ def run_matrix(args, launches=None, retry_of=None):
                 entry["firstAttempt"] = {
                     "directory": entry["directory"],
                     "observations": [match["observation"] for match in matches],
+                    **export_matrix_pair(viewer, session, f"{entry['directory']}/first-attempt",
+                                         args.intervals, matches, passed),
                 }
                 retry = session / "retry"
                 try:
@@ -633,24 +715,7 @@ def run_matrix(args, launches=None, retry_of=None):
                     entry["retryError"] = str(error)
                     print(f"{entry['map']} seed {seed}: retry failed, retaining first-attempt logs. {error}",
                           file=sys.stderr, flush=True)
-            attacks, _, common_ms = combat_window(matches)
-            entry["status"] = "completed" if passed else "incomplete"
-            entry["commonFollowUpMs"] = common_ms
-            entry["runs"] = [
-                {
-                    "interval": interval, "firstAttackTick": attack,
-                    "firstAttackMs": None if attack is None else attack * match["setup"]["timestepMs"],
-                    "observation": match["observation"], "mapUid": match["setup"]["mapUid"],
-                    "log": f"{entry['directory']}/interval-{interval}.json",
-                }
-                for interval, attack, match in zip(args.intervals, attacks, matches)
-            ]
-            for run in entry["runs"]:
-                source, = (session / f"interval-{run['interval']}").glob("match-*.json")
-                destination = viewer / run["log"]
-                destination.parent.mkdir(exist_ok=True)
-                shutil.copyfile(source, destination)
-                run["sha256"] = hashlib.sha256(destination.read_bytes()).hexdigest()
+            entry.update(export_matrix_pair(viewer, session, entry["directory"], args.intervals, matches, passed))
         except KeyboardInterrupt:
             entry["status"] = "interrupted"
             write_matrix_summary(viewer, summary)

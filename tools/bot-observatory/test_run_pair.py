@@ -178,6 +178,13 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(result["status"], "completed")
             self.assertEqual(result["firstAttempt"]["observations"][1]["stopReason"], "wall_timeout")
             self.assertEqual(result["commonFollowUpMs"], 2000)
+            attempt = result["firstAttempt"]
+            self.assertEqual((attempt["status"], attempt["commonFollowUpMs"]), ("incomplete", 1800))
+            for record in attempt["runs"]:
+                archived = (manifest.parent / record["log"]).read_bytes()
+                original = manifest.parents[1] / f"pair-001/interval-{record['interval']}/match-test.json"
+                self.assertEqual(archived, original.read_bytes())
+                self.assertEqual(record["sha256"], hashlib.sha256(archived).hexdigest())
             self.assertTrue((manifest.parents[1] / "pair-001/interval-4/match-test.json").is_file())
             self.assertTrue((manifest.parents[1] / "pair-001/retry/interval-4/match-test.json").is_file())
 
@@ -299,6 +306,28 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("SHA-256 mismatch", errors)
 
+    def test_verify_checks_archived_first_attempt_even_while_retry_runs(self):
+        attempt = {"status": "incomplete", "commonFollowUpMs": 1800, "runs": []}
+        for record in self.pair["runs"]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            archived = {**record, "log": "first-attempt/" + Path(record["log"]).name}
+            if archived["interval"] == 4:
+                run["observation"].update(stopReason="wall_timeout", exact=False, observedThroughTick=290)
+            archived["observation"] = run["observation"]
+            self.write_log(archived, run)
+            attempt["runs"].append(archived)
+        attempt["observations"] = [record["observation"] for record in attempt["runs"]]
+        self.pair["firstAttempt"] = attempt
+        self.assertEqual(self.verify()[0], 0)
+        self.pair["status"] = "running"
+        self.assertEqual(self.verify()[2], "")
+
+        log = self.viewer / attempt["runs"][1]["log"]
+        log.write_bytes(log.read_bytes() + b" ")
+        code, _, errors = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("First attempt: SHA-256 mismatch", errors)
+
     def test_reports_valid_partial_log_and_pending_pair(self):
         record = self.pair["runs"][1]
         run = json.loads((self.viewer / record["log"]).read_bytes())
@@ -398,6 +427,53 @@ class MatrixVerificationTests(unittest.TestCase):
             self.assertIn("interval 4: different JSON", output.getvalue())
             self.assertIn("1/2 match logs byte-identical.", output.getvalue())
 
+    def test_retry_archives_verified_source_logs_and_reruns_damaged_sources(self):
+        record = self.pair["runs"][1]
+        run = json.loads((self.viewer / record["log"]).read_bytes())
+        run["observation"].update(stopReason="wall_timeout", exact=False, observedThroughTick=290)
+        record["observation"] = run["observation"]
+        self.write_log(record, run)
+        self.pair.update(status="incomplete", commonFollowUpMs=1800)
+        self.assertEqual(self.verify()[2], "")
+        retry_input = runner["prepare_matrix_retry"]
+        options = Namespace(retry_matrix=self.viewer, timeout=120, platform=None, checkpoint_ticks=None)
+        launches, _, attempts = retry_input(options)
+        self.assertEqual(launches, [("warwind.oramap", 42)])
+        self.assertEqual(set(attempts), set(launches))
+
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            archived = runner["copy_source_attempt"](output, "pair-001", self.viewer.resolve(), attempts[launches[0]])
+            self.assertEqual(archived["commonFollowUpMs"], 1800)
+            for previous, copied in zip(self.pair["runs"], archived["runs"]):
+                self.assertEqual((output / copied["log"]).read_bytes(), (self.viewer / previous["log"]).read_bytes())
+            runner["verify_archived_attempts"](output.resolve(), self.summary, {"seed": 42, "sourceAttempt": archived})
+
+        changed = self.viewer / record["log"]
+        changed.write_bytes(changed.read_bytes() + b" ")
+        with redirect_stderr(io.StringIO()) as errors:
+            retry_launches, _, retry_attempts = retry_input(options)
+        self.assertEqual(retry_launches, launches)
+        self.assertEqual(retry_attempts, {})
+        self.assertIn("source logs could not be archived", errors.getvalue())
+
+    def test_resume_uses_archived_logs_when_the_retry_was_interrupted(self):
+        record = self.pair["runs"][1]
+        run = json.loads((self.viewer / record["log"]).read_bytes())
+        run["observation"].update(stopReason="wall_timeout", exact=False, observedThroughTick=290)
+        record["observation"] = run["observation"]
+        self.write_log(record, run)
+        records = self.pair.pop("runs")
+        self.pair.update(status="interrupted", firstAttempt={
+            "status": "incomplete", "runs": records, "commonFollowUpMs": 1800,
+            "observations": [r["observation"] for r in records],
+        })
+        self.assertEqual(self.verify()[2], "")
+        options = Namespace(retry_matrix=self.viewer, timeout=120, platform=None, checkpoint_ticks=None)
+        launches, _, attempts = runner["prepare_matrix_retry"](options)
+        self.assertEqual(launches, [("warwind.oramap", 42)])
+        self.assertEqual(attempts[launches[0]], self.pair["firstAttempt"])
+
     def test_retries_only_unfinished_pairs_with_original_settings(self):
         self.summary["requestedCheckpointTicks"] = 250
         self.summary["platform"] = "Default"
@@ -424,9 +500,10 @@ class MatrixVerificationTests(unittest.TestCase):
             with patch.dict(main.__globals__, {"run_matrix": Mock(return_value=0)}) as context, \
                     patch("shutil.which", return_value="/dotnet"):
                 self.assertEqual(main(args), 0)
-                config, pairs, source_hash = context["run_matrix"].call_args.args
+                config, pairs, source_hash, attempts = context["run_matrix"].call_args.args
+                self.assertEqual(attempts, {})
                 self.assertEqual(main(args[:-2]), 0)
-                inherited, _, _ = context["run_matrix"].call_args.args
+                inherited, _, _, _ = context["run_matrix"].call_args.args
             self.assertEqual((inherited.timeout, inherited.platform), (120, "Default"))
             self.assertEqual(pairs, [("warwind.oramap", 43), ("blitz.oramap", 42)])
             self.assertEqual(source_hash, hashlib.sha256(metadata).hexdigest())
