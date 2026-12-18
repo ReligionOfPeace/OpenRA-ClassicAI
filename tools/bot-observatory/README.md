@@ -209,8 +209,9 @@ source folder intact and records its summary hash in the new manifest.
 The retry inherits the objective-stopping setting along with the other match
 controls. Valid logs from an incomplete source pair are copied into the new
 viewer folder. Select **Source attempt** and **Retry** to compare their
-cutoffs in one folder. The runner can still retry pairs whose source logs
-are missing or damaged.
+cutoffs in one folder. When resuming an interrupted retry, the runner can
+reuse the archived logs from its last inspectable attempt. Pairs with
+missing or damaged source logs can still be retried.
 If the source records a checkpoint interval, the retry uses it unless
 `--checkpoint-ticks` supplies a new request.
 

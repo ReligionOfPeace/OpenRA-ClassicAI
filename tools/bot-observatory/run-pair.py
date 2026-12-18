@@ -589,14 +589,19 @@ def prepare_matrix_retry(args):
         elif status in {"incomplete", "pending", "running", "failed", "interrupted"}:
             launch = (None if args.benchmark else map_name, seed)
             unfinished.append(launch)
-            if status == "incomplete":
+            # An interrupted retry may only have logs from an archived attempt.
+            candidates = (pair, pair.get("firstAttempt"), pair.get("sourceAttempt"))
+            for attempt in candidates:
+                if not isinstance(attempt, dict) or attempt.get("status") != "incomplete":
+                    continue
                 try:
-                    verify_matrix_pair(viewer, summary, pair)
+                    verify_matrix_pair(viewer, summary, {**attempt, "seed": seed})
                 except (OSError, KeyError, TypeError, AttributeError, ValueError, RuntimeError) as error:
                     print(f"{map_name} seed {seed}: source logs could not be archived. {error}",
                           file=sys.stderr, flush=True)
                 else:
-                    source_attempts[launch] = pair
+                    source_attempts[launch] = attempt
+                    break
         else:
             raise ValueError(f"Unknown source status for {map_name} seed {seed}.")
     return unfinished, hashlib.sha256(data).hexdigest(), source_attempts

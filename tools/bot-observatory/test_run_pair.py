@@ -457,6 +457,23 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertEqual(retry_attempts, {})
         self.assertIn("source logs could not be archived", errors.getvalue())
 
+    def test_resume_uses_archived_logs_when_the_retry_was_interrupted(self):
+        record = self.pair["runs"][1]
+        run = json.loads((self.viewer / record["log"]).read_bytes())
+        run["observation"].update(stopReason="wall_timeout", exact=False, observedThroughTick=290)
+        record["observation"] = run["observation"]
+        self.write_log(record, run)
+        records = self.pair.pop("runs")
+        self.pair.update(status="interrupted", firstAttempt={
+            "status": "incomplete", "runs": records, "commonFollowUpMs": 1800,
+            "observations": [r["observation"] for r in records],
+        })
+        self.assertEqual(self.verify()[2], "")
+        options = Namespace(retry_matrix=self.viewer, timeout=120, platform=None, checkpoint_ticks=None)
+        launches, _, attempts = runner["prepare_matrix_retry"](options)
+        self.assertEqual(launches, [("warwind.oramap", 42)])
+        self.assertEqual(attempts[launches[0]], self.pair["firstAttempt"])
+
     def test_retries_only_unfinished_pairs_with_original_settings(self):
         self.summary["requestedCheckpointTicks"] = 250
         self.summary["platform"] = "Default"
