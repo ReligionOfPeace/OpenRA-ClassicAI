@@ -449,6 +449,19 @@ class MatrixVerificationTests(unittest.TestCase):
                 self.assertEqual((output / copied["log"]).read_bytes(), (self.viewer / previous["log"]).read_bytes())
             runner["verify_archived_attempts"](output.resolve(), self.summary, {"seed": 42, "sourceAttempt": archived})
 
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            write_bytes = Path.write_bytes
+
+            def fail_second_log(path, data):
+                if path.name == "interval-4.json":
+                    raise OSError("Could not write second log.")
+                return write_bytes(path, data)
+
+            with patch.object(Path, "write_bytes", fail_second_log), self.assertRaises(OSError):
+                runner["copy_source_attempt"](output, "pair-001", self.viewer.resolve(), attempts[launches[0]][0])
+            self.assertEqual(list((output / "pair-001").iterdir()), [])
+
         changed = self.viewer / record["log"]
         changed.write_bytes(changed.read_bytes() + b" ")
         with redirect_stderr(io.StringIO()) as errors:

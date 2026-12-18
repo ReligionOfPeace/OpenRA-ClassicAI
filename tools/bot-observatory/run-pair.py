@@ -673,13 +673,16 @@ def export_matrix_pair(viewer, session, directory, intervals, matches, passed):
 
 def copy_source_attempt(viewer, directory, source, pair, subdirectory="source-attempt"):
     logs = [read_matrix_log_bytes(source, record) for record in pair["runs"]]
+    pair_directory = viewer / directory
+    pair_directory.mkdir(exist_ok=True, parents=True)
     archived = []
-    for record, data in zip(pair["runs"], logs):
-        relative = f"{directory}/{subdirectory}/interval-{record['interval']}.json"
-        destination = viewer / relative
-        destination.parent.mkdir(exist_ok=True, parents=True)
-        destination.write_bytes(data)
-        archived.append({**record, "log": relative})
+    with tempfile.TemporaryDirectory(prefix=".archive-", dir=pair_directory) as temporary:
+        staging = Path(temporary)
+        for record, data in zip(pair["runs"], logs):
+            name = f"interval-{record['interval']}.json"
+            (staging / name).write_bytes(data)
+            archived.append({**record, "log": f"{directory}/{subdirectory}/{name}"})
+        staging.replace(pair_directory / subdirectory)
     return {"status": "incomplete", "commonFollowUpMs": pair["commonFollowUpMs"], "runs": archived}
 
 
