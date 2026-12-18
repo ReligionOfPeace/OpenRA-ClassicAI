@@ -271,6 +271,23 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertIn("incomplete (verified, no shared cutoff)", output)
         self.assertIn("pending (no pair)", output)
 
+    def test_natural_ending_verifies_at_its_exact_observation_endpoint(self):
+        record = self.pair["runs"][0]
+        run = json.loads((self.viewer / record["log"]).read_bytes())
+        run["observation"].update(stopReason="match_ended", observedThroughTick=150)
+        record["observation"] = run["observation"]
+        self.pair["commonFollowUpMs"] = 1000
+        self.write_log(record, run)
+        code, output, errors = self.verify()
+        self.assertEqual((code, errors), (0, ""))
+        self.assertIn("1.00 s shared cutoff", output)
+
+        run["observation"]["exact"] = False
+        self.write_log(record, run)
+        code, _, errors = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("Completed match endpoint is not exact", errors)
+
     def test_rejects_an_external_log_path_before_reading(self):
         self.pair["runs"][0]["log"] = "../interval-2.json"
         code, _, errors = self.verify()

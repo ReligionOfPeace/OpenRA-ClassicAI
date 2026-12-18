@@ -21,6 +21,7 @@ MILESTONES = ("production_building", "combat_unit", "attack_order", "enemy_conta
 PROFILE = Path(__file__).with_name("blitz.settings.yaml")
 CHECKPOINT_ENV = "OPENRA_OBSERVATORY_CHECKPOINT_TICKS"
 OPPONENTS = ("rush", "normal", "turtle", "naval")
+PLANNED_STOPS = {"match_ended", "milestones_complete", "tick_limit"}
 
 
 @dataclass(frozen=True)
@@ -193,8 +194,7 @@ def validate_pair_controls(a, b):
 def pair_completed(matches, benchmark_limit=None):
     observations = [match["observation"] for match in matches]
     if benchmark_limit is None:
-        return all(observation["stopReason"] in
-                   {"match_ended", "milestones_complete", "tick_limit"} for observation in observations)
+        return all(observation["stopReason"] in PLANNED_STOPS for observation in observations)
     return all(observation["stopReason"] == "tick_limit" and observation["exact"] and
                observation["observedThroughTick"] == benchmark_limit for observation in observations)
 
@@ -353,9 +353,11 @@ def verify_matrix_pair(viewer, summary, pair):
         if (type(end) is not int or end < 0 or type(timestep) is not int or timestep < 1 or
                 any(type(event["tick"]) is not int or not 0 <= event["tick"] <= end for event in match["events"])):
             raise ValueError("Invalid match timestep, milestone, or observation tick.")
-        if (observation["stopReason"] == "tick_limit" and
-                (observation["exact"] is not True or end != expected_limit)):
-            raise ValueError("Recorded tick-limit endpoint is not exact.")
+        reason = observation["stopReason"]
+        if reason in PLANNED_STOPS and observation["exact"] is not True:
+            raise ValueError("Completed match endpoint is not exact.")
+        if expected_limit is not None and (end > expected_limit or reason == "tick_limit" and end != expected_limit):
+            raise ValueError("The endpoint is inconsistent with the configured tick limit.")
 
     benchmark_limit = expected_limit if opponent == "observatory-fixed" else None
     expected_status = "completed" if pair_completed(matches, benchmark_limit) else "incomplete"
