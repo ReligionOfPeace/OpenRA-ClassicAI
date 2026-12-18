@@ -509,6 +509,17 @@ def prepare_matrix_retry(args):
     args.intervals = summary["intervals"]
     args.max_ticks = summary["maxTicks"]
     args.isolate_bot_random = summary["isolatedBotRandom"]
+    if args.timeout is None:
+        timeout = summary.get("timeoutSeconds", 360)
+        if type(timeout) is not int or timeout < 1:
+            raise ValueError("The source matrix has an invalid wall-clock limit.")
+        args.timeout = timeout
+    if args.platform is None:
+        platform = summary.get("platform")
+        if platform is not None and (not isinstance(platform, str) or
+                                     not re.fullmatch(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*", platform)):
+            raise ValueError("The source matrix has an invalid platform assembly name.")
+        args.platform = platform
     checkpoint = summary.get("requestedCheckpointTicks")
     if checkpoint is not None and (type(checkpoint) is not int or not 25 <= checkpoint < 2 ** 31):
         raise ValueError("The source matrix has an invalid checkpoint interval.")
@@ -563,6 +574,7 @@ def run_matrix(args, launches=None, retry_of=None):
         "intervals": args.intervals, "maxTicks": args.max_ticks, "timeoutSeconds": args.timeout,
         "retryTimeoutSeconds": args.retry_timeout,
         "requestedCheckpointTicks": args.checkpoint_ticks,
+        "platform": args.platform,
         "opponent": "observatory-fixed" if args.benchmark else args.opponent or "normal",
         "isolatedBotRandom": args.benchmark or args.isolate_bot_random,
         "pairs": [
@@ -635,7 +647,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if "--compare-matrices" in argv:
         return compare_matrices(argv)
-    if "--verify-matrix" in argv:
+    if any(option == "--verify-matrix" or option.startswith("--verify-matrix=") for option in argv):
         return verify_matrix(argv)
     if "--compare-logs" in argv:
         return compare_logs(argv)
@@ -654,7 +666,7 @@ def main(argv=None):
     parser.add_argument("--intervals", nargs=2, type=int, metavar=("A", "B"))
     parser.add_argument("--retry-matrix", type=Path, metavar="VIEWER_FOLDER",
                         help="Record only unfinished pairs from a saved matrix into a new folder")
-    parser.add_argument("--timeout", type=int, default=360, help="Maximum wall-clock seconds per match")
+    parser.add_argument("--timeout", type=int, help="Maximum wall-clock seconds per match (default 360)")
     parser.add_argument("--checkpoint-ticks", type=int, metavar="TICKS",
                         help="Request an export checkpoint interval of at least 25 ticks")
     parser.add_argument("--retry-timeout", type=int, metavar="SECONDS",
@@ -685,6 +697,7 @@ def main(argv=None):
             parser.exit(1, f"{args.retry_matrix}: {error}\n")
     args.seed = 42 if args.seed is None else args.seed
     args.intervals = args.intervals or [2, 4]
+    args.timeout = 360 if args.timeout is None else args.timeout
 
     if args.checkpoint_ticks is None:
         inherited = os.environ.get(CHECKPOINT_ENV, "").strip().removeprefix("+").lstrip("0")

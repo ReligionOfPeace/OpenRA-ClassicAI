@@ -173,7 +173,8 @@ nonzero if any pair still fails or stops unexpectedly.
 Point the runner at a saved matrix's viewer folder to create a fresh batch
 containing only unfinished pairs. The retry keeps the source map and seed
 combinations, bot intervals, opponent, random stream, and tick limit.
-Use a new wall-clock limit if the original recording timed out.
+The source wall-clock limit and platform are used by default. Pass
+`--timeout` to give slow matches more time.
 
 ```sh
 python3 tools/bot-observatory/run-pair.py . \

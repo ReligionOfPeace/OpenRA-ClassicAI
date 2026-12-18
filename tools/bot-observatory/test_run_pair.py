@@ -206,7 +206,7 @@ class MatrixVerificationTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.viewer = Path(folder.name)
         self.summary = {"version": 1, "intervals": [2, 4], "maxTicks": 300,
-                        "buildSha256": {"OpenRA.dll": "a" * 64},
+                        "buildSha256": {"OpenRA.dll": "a" * 64}, "timeoutSeconds": 120,
                         "opponent": "normal", "isolatedBotRandom": True,
                         "pairs": [{"map": "warwind.oramap", "seed": 42, "status": "completed",
                                    "commonFollowUpMs": 2000, "runs": []}]}
@@ -241,6 +241,8 @@ class MatrixVerificationTests(unittest.TestCase):
         code, output, errors = self.verify("--csv")
         self.assertEqual((code, errors), (0, ""))
         self.assertIn("warwind.oramap,42,completed,verified,2,4,2000,4000,2000", output)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main([f"--verify-matrix={self.viewer}"]), 0)
 
     def test_rejects_modified_log_and_stale_cutoff(self):
         self.pair["commonFollowUpMs"] += 20
@@ -305,6 +307,7 @@ class MatrixVerificationTests(unittest.TestCase):
 
     def test_retries_only_unfinished_pairs_with_original_settings(self):
         self.summary["requestedCheckpointTicks"] = 250
+        self.summary["platform"] = "Default"
         self.summary["pairs"].extend((
             {"map": "warwind.oramap", "seed": 43, "status": "failed"},
             {"map": "blitz.oramap", "seed": 42, "status": "pending"},
@@ -324,6 +327,9 @@ class MatrixVerificationTests(unittest.TestCase):
                     patch("shutil.which", return_value="/dotnet"):
                 self.assertEqual(main(args), 0)
                 config, pairs, source_hash = context["run_matrix"].call_args.args
+                self.assertEqual(main(args[:-2]), 0)
+                inherited, _, _ = context["run_matrix"].call_args.args
+            self.assertEqual((inherited.timeout, inherited.platform), (120, "Default"))
             self.assertEqual(pairs, [("warwind.oramap", 43), ("blitz.oramap", 42)])
             self.assertEqual(source_hash, hashlib.sha256(metadata).hexdigest())
             self.assertEqual((config.intervals, config.opponent, config.max_ticks, config.timeout),
