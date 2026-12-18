@@ -21,6 +21,22 @@
     <label id="matrix-picker" hidden>Recorded pair <select id="matrix-pair"></select></label>
   </div>
   <p id="matrix-status" role="status"></p>
+  <details id="matrix-overview" hidden>
+    <summary>Batch results</summary>
+    <p id="matrix-context"></p>
+    <div class="matrix-table">
+      <table aria-label="Recorded batch results">
+        <thead><tr>
+          <th scope="col">Map</th>
+          <th scope="col">Seed</th>
+          <th scope="col">Status</th>
+          <th scope="col">First orders</th>
+          <th scope="col">Shared cutoff</th>
+        </tr></thead>
+        <tbody id="matrix-rows"></tbody>
+      </table>
+    </div>
+  </details>
   <p id="status" role="status"></p>
   <p id="error" role="alert"></p>
   <section aria-labelledby="timeline">

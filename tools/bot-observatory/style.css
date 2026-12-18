@@ -13,7 +13,11 @@ p { color: #b5c7be; }
 .controls label[hidden] { display: none; }
 .matrix-controls { margin-top: 0; }
 #matrix-pair { max-width: 100%; font: inherit; }
-#matrix-status:empty { display: none; }
+#matrix-status:empty, #matrix-context:empty { display: none; }
+#matrix-overview { margin-bottom: 1.25rem; }
+#matrix-overview summary { width: fit-content; cursor: pointer; color: #b9ead0; }
+.matrix-table { margin-top: .6rem; overflow-x: auto; }
+.matrix-table td, .matrix-table th { padding: .55rem .75rem; vertical-align: top; }
 input, button { max-width: 100%; font: inherit; }
 button { background: #b9ead0; color: #102319; border: 0; border-radius: .35rem; padding: .55rem .8rem; cursor: pointer; }
 #error { color: #ffb8ac; }

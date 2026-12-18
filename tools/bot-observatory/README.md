@@ -110,12 +110,15 @@ stream with each other. The runner checks the exported `setup.botRandomSeed`
 in both matches. Keep this option consistent across repeats. The fixed
 benchmark already uses the isolated stream.
 
-For long recordings, set `OPENRA_OBSERVATORY_CHECKPOINT_TICKS` to request
+For long recordings, pass `--checkpoint-ticks 250` or set
+`OPENRA_OBSERVATORY_CHECKPOINT_TICKS` to request
 fewer intermediate JSON checkpoints. For example, `250` writes a checkpoint
 at the first economy sample at least 250 ticks after the last write. The
 default is 25 ticks. Milestones and graceful stops still write immediately,
 and economy sampling and final log contents use the original cadence. If the
 client is killed, a sparser schedule may leave an older partial checkpoint.
+New matrix summaries record the explicit or inherited interval request as
+`requestedCheckpointTicks`. With no valid request, the field is null.
 
 ## Compare on another stock map
 
@@ -154,7 +157,9 @@ folder. The `viewer` subfolder contains only the comparison summary and
 match logs. Its `summary.json` updates after every pair and records the build
 hashes, run endpoints, first attack times, shared cutoff, and log locations.
 In the browser viewer, choose the `viewer` subfolder and select a recorded pair
-to open both logs together.
+to open both logs together. Expand **Batch results** to inspect first attack
+times, shared cutoffs, and the status of pairs that are still recording or
+could not be loaded. Re-select the same folder to read a newer manifest.
 
 A completed pair may still have a null cutoff if either first attack was
 unobserved. A failed pair leaves its logs in place, and the remaining pairs
@@ -162,6 +167,57 @@ still run. Add `--retry-timeout` with a value greater than `--timeout` to
 retry once when a log records a wall-clock timeout. The runner keeps the
 original attempt and records its endpoints in the summary. The command exits
 nonzero if any pair still fails or stops unexpectedly.
+
+### Retry unfinished entries
+
+Point the runner at a saved matrix's viewer folder to create a fresh batch
+containing only unfinished pairs. The retry keeps the source map and seed
+combinations, bot intervals, opponent, random stream, and tick limit.
+The source wall-clock limit and platform are used by default. Pass
+`--timeout` to give slow matches more time.
+
+```sh
+python3 tools/bot-observatory/run-pair.py . \
+  --content "$HOME/Library/Application Support/OpenRA/Content" \
+  --output ./observatory-runs --retry-matrix ./previous-matrix/viewer --timeout 900
+```
+
+The runner verifies completed pairs before skipping them. It leaves the
+source folder intact and records its summary hash in the new manifest.
+If the source records a checkpoint interval, the retry uses it unless
+`--checkpoint-ticks` supplies a new request.
+
+### Verify a saved matrix
+
+Use the runner to audit a portable viewer export without OpenRA or game
+content. It checks the log hashes and recorded controls and recalculates
+first attack times and shared cutoffs from the saved observations.
+
+```sh
+python3 tools/bot-observatory/run-pair.py --verify-matrix ./observatory-runs/matrix-EXAMPLE/viewer
+python3 tools/bot-observatory/run-pair.py --verify-matrix ./observatory-runs/matrix-EXAMPLE/viewer --csv > matrix.csv
+```
+
+The command exits successfully when every pair is complete and verifies.
+A completed pair with no shared cutoff still passes verification. For a
+partial batch, the command reports each pair it can verify and exits with
+status 1. CSV uses integer milliseconds and leaves unobserved values blank.
+
+To check that a change in checkpoint frequency leaves final logs identical,
+compare two complete exports from the same build with the same maps, seeds,
+intervals, tick limit, opponent, and random settings.
+
+```sh
+python3 tools/bot-observatory/run-pair.py --compare-matrices ./baseline/viewer ./candidate/viewer
+```
+
+The comparison verifies both matrices before checking log hashes. Differences
+in the requested checkpoint interval or timeout are allowed. A changed log
+or mismatched batch exits with status 1. The command includes recorded
+stop ticks when endpoints differ. An exact `match_ended` endpoint is the
+tick that was observed when OpenRA signaled game over. The objective system
+can delay that signal in wall-clock time, so a naturally ended replay can
+record a different final tick even when its opening milestones match.
 
 ## Run the fixed-opponent benchmark
 

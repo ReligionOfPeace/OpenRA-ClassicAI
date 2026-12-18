@@ -219,15 +219,20 @@ test('matrix picker loads both logs and excludes missing and incomplete entries'
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
   const selector = ui.byId('matrix-pair');
+  const run = ui.sample();
+  run.setup.timestepMs = 40;
+  const records = ['p/a.json', 'p/b.json'].map((log, index) => ({
+    log, interval: index === 0 ? 2 : 4, observation: run.observation,
+    firstAttackTick: 1800, firstAttackMs: 72000,
+  }));
   const summary = {
     version: 1,
     pairs: [
       {status: 'running', map: 'warwind.oramap', seed: 41},
-      {status: 'completed', map: 'warwind.oramap', seed: 42, commonFollowUpMs: 22480, runs: [{log: 'p/a.json', interval: 2}, {log: 'p/b.json', interval: 4}]},
+      {status: 'completed', map: 'warwind.oramap', seed: 42, commonFollowUpMs: 28000, runs: records},
       {status: 'completed', map: 'warwind.oramap', seed: 43, runs: [{log: 'q/a.json'}, {log: 'q/b.json'}]},
     ],
   };
-  const run = ui.sample();
   folder.files = [
     matrixFile('summary.json', summary),
     matrixFile('p/a.json', run),
@@ -237,13 +242,20 @@ test('matrix picker loads both logs and excludes missing and incomplete entries'
   await folder.listeners.get('change')();
   assert.equal(ui.byId('matrix-picker').hidden, false);
   assert.equal(selector.children.length, 2);
-  assert.match(selector.contents, /warwind · seed 42 · 22\.48 s shared cutoff/);
+  assert.match(selector.contents, /warwind · seed 42 · 28\.00 s shared cutoff/);
 
   selector.value = '0';
   await selector.listeners.get('change')();
   assert.match(ui.byId('status').contents, /Two imported runs/);
   assert.match(ui.byId('comparison').contents, /Matrix Run B/);
   assert.equal(ui.byId('matrix-status').contents, 'Loaded a.json and b.json.');
+
+  summary.pairs[1].commonFollowUpMs += 20;
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /The shared cutoff differs from the matrix summary/);
+  assert.match(ui.byId('comparison').contents, /Matrix Run B/);
 });
 
 test('matrix import leaves the previous comparison intact when one log is invalid', async () => {
@@ -290,4 +302,38 @@ test('a manual import takes precedence over a pending matrix selection', async (
   await pending;
   assert.match(ui.byId('comparison').contents, /Manual Run A/);
   assert.doesNotMatch(ui.byId('comparison').contents, /Pending matrix/);
+});
+
+
+test('batch results expose partial and unavailable pairs without loading their logs', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const rows = ui.byId('matrix-rows');
+  folder.files = [matrixFile('summary.json', {
+    version: 1,
+    opponent: 'normal',
+    maxTicks: 300,
+    requestedCheckpointTicks: 250,
+    pairs: [
+      {map: 'warwind.oramap', seed: 42, status: 'incomplete', commonFollowUpMs: 1800,
+        runs: [{interval: 2, firstAttackMs: 2000}, {interval: 4, firstAttackMs: 4000}]},
+      {map: 'blitz.oramap', seed: 42, status: 'failed', error: 'Map unavailable'},
+      {map: 'blitz.oramap', seed: 43, status: 'completed', commonFollowUpMs: null},
+      {map: 'ore-gardens.oramap', seed: 44, status: 'pending'},
+    ],
+  })];
+  await folder.listeners.get('change')();
+  assert.equal(ui.byId('matrix-overview').hidden, false);
+  assert.equal(ui.byId('matrix-picker').hidden, true);
+  assert.match(ui.byId('matrix-context').contents, /Checkpoint request 250 ticks/);
+  assert.match(rows.children[0].contents, /Incomplete[\s\S]*2 ticks · 2\.00 s[\s\S]*1\.80 s \(provisional\)/);
+  assert.match(rows.children[1].contents, /Failed\nMap unavailable/);
+  assert.match(rows.children[2].contents, /Missing logs/);
+  assert.match(rows.children[3].contents, /Pending/);
+  assert.match(ui.byId('status').contents, /Simulated example data/);
+
+  folder.files = [matrixFile('summary.json', {version: 2})];
+  await folder.listeners.get('change')();
+  assert.equal(ui.byId('matrix-overview').hidden, true);
+  assert.equal(rows.children.length, 0);
 });

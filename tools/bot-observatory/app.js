@@ -165,6 +165,9 @@ const matrixFolder = document.querySelector('#matrix-folder');
 const matrixPicker = document.querySelector('#matrix-picker');
 const matrixPair = document.querySelector('#matrix-pair');
 const matrixStatus = document.querySelector('#matrix-status');
+const matrixOverview = document.querySelector('#matrix-overview');
+const matrixContext = document.querySelector('#matrix-context');
+const matrixRows = document.querySelector('#matrix-rows');
 const runs = [...samples];
 let usingExample = [true, true];
 const loadVersions = [0, 0];
@@ -304,10 +307,55 @@ inputs.forEach((input, index) => {
   });
 });
 
+function matrixTime(milliseconds) {
+  return Number.isSafeInteger(milliseconds) && milliseconds >= 0
+    ? (milliseconds / 1000).toFixed(2) + ' s' : '';
+}
+
+const matrixStates = new Map([
+  ['completed', 'Completed'],
+  ['incomplete', 'Incomplete'],
+  ['failed', 'Failed'],
+  ['interrupted', 'Interrupted'],
+  ['running', 'Recording'],
+  ['pending', 'Pending'],
+]);
+
+function renderBatchRow(entry, map, available) {
+  const row = document.createElement('tr');
+  matrixRows.append(row);
+  const mapCell = cell(row, 'th', map);
+  mapCell.setAttribute('scope', 'row');
+  cell(row, 'td', entry.seed);
+  const status = entry.status === 'completed' && !available
+    ? 'Missing logs' : matrixStates.get(entry.status) ?? 'Unknown status';
+  const statusCell = cell(row, 'td', status);
+  if (typeof entry.error === 'string') cell(statusCell, 'small', entry.error);
+  const orders = Array.isArray(entry.runs) && entry.runs.length === 2
+    ? entry.runs.map(run => Number.isSafeInteger(run?.interval) && run.interval > 0
+      ? run.interval + ' ticks · ' + (matrixTime(run.firstAttackMs) || 'unobserved') : '—')
+    : [];
+  const orderCell = cell(row, 'td', orders[0] ?? '—');
+  if (orders[1]) cell(orderCell, 'small', orders[1]);
+  const cutoff = matrixTime(entry.commonFollowUpMs);
+  const cutoffText = cutoff
+    ? cutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
+    : entry.status === 'completed' || entry.status === 'incomplete' ? 'Unavailable' : '—';
+  cell(row, 'td', cutoffText);
+}
+
+matrixFolder.addEventListener('click', () => {
+  // Let the same directory be selected again after its manifest updates.
+  matrixFolder.value = '';
+});
+
 matrixFolder.addEventListener('change', async () => {
   const version = ++matrixVersion;
   matrixPairs = [];
   matrixPicker.hidden = true;
+  matrixOverview.hidden = true;
+  matrixRows.replaceChildren();
+  matrixContext.textContent = '';
   matrixStatus.textContent = '';
   const files = new Map([...matrixFolder.files].map(file => [
     file.webkitRelativePath.slice(file.webkitRelativePath.indexOf('/') + 1), file,
@@ -325,19 +373,26 @@ matrixFolder.addEventListener('change', async () => {
     matrixPair.replaceChildren();
     cell(matrixPair, 'option', 'Choose a pair').value = '';
     for (const entry of summary.pairs) {
-      if (entry?.status !== 'completed' || typeof entry.map !== 'string' || !Number.isSafeInteger(entry.seed) ||
-          !Array.isArray(entry.runs) || entry.runs.length !== 2)
-        continue;
-      const pairFiles = Array.from(entry.runs, run => files.get(run?.log));
-      if (!pairFiles.every(Boolean)) continue;
-      const cutoff = Number.isSafeInteger(entry.commonFollowUpMs) && entry.commonFollowUpMs >= 0
-        ? (entry.commonFollowUpMs / 1000).toFixed(2) + ' s shared cutoff' : 'No shared cutoff';
-      const label = entry.map.replace(/\.oramap$/, '') + ' · seed ' + entry.seed + ' · ' + cutoff;
+      if (typeof entry?.map !== 'string' || !Number.isSafeInteger(entry.seed)) continue;
+      const map = entry.map.replace(/\.oramap$/, '');
+      const pairFiles = Array.isArray(entry.runs) ? entry.runs.map(run => files.get(run?.log)) : [];
+      const available = pairFiles.length === 2 && pairFiles.every(Boolean);
+      renderBatchRow(entry, map, available);
+      if (entry.status !== 'completed' || !available) continue;
+      const cutoff = matrixTime(entry.commonFollowUpMs);
+      const label = map + ' · seed ' + entry.seed + ' · ' + (cutoff ? cutoff + ' shared cutoff' : 'No shared cutoff');
       cell(matrixPair, 'option', label).value = String(matrixPairs.length);
       matrixPairs.push({entry, files: pairFiles});
     }
     matrixPair.value = '';
     matrixPicker.hidden = !matrixPairs.length;
+    matrixOverview.hidden = !matrixRows.children.length;
+    matrixContext.textContent = [
+      typeof summary.opponent === 'string' ? 'Opponent ' + summary.opponent : '',
+      Number.isSafeInteger(summary.maxTicks) && summary.maxTicks > 0 ? 'Tick limit ' + summary.maxTicks.toLocaleString() : '',
+      Number.isSafeInteger(summary.requestedCheckpointTicks) && summary.requestedCheckpointTicks >= 25
+        ? 'Checkpoint request ' + summary.requestedCheckpointTicks.toLocaleString() + ' ticks' : '',
+    ].filter(Boolean).join(' · ');
     matrixStatus.textContent = matrixPairs.length
       ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
       : 'This folder has no completed pairs with both logs.';
@@ -345,6 +400,26 @@ matrixFolder.addEventListener('change', async () => {
     if (version === matrixVersion) matrixStatus.textContent = failure.message;
   }
 });
+
+function checkMatrixTiming(entry, loaded) {
+  const followUps = loaded.map((run, index) => {
+    const record = entry.runs[index];
+    const attack = firstTick(run, 'attack_order');
+    const observation = run.observation;
+    const recorded = record.observation;
+    if (!observation || !recorded || ['observedThroughTick', 'stopReason', 'exact', 'tickLimit']
+      .some(field => observation[field] !== recorded[field]))
+      throw new Error('The observation endpoints differ from the matrix summary.');
+    const step = run.setup.timestepMs;
+    if (!Number.isSafeInteger(step) || step <= 0 || record.firstAttackTick !== attack ||
+        record.firstAttackMs !== (attack === null ? null : attack * step))
+      throw new Error('The first attack times differ from the matrix summary.');
+    return attack === null || !run.combatTimeline ? null : (observation.observedThroughTick - attack) * step;
+  });
+  const cutoff = followUps.includes(null) ? null : Math.min(...followUps);
+  if (cutoff !== entry.commonFollowUpMs)
+    throw new Error('The shared cutoff differs from the matrix summary.');
+}
 
 matrixPair.addEventListener('change', async () => {
   if (!matrixPair.value) return;
@@ -361,6 +436,7 @@ matrixPair.addEventListener('change', async () => {
     if (loaded.some((run, index) => run.setup.seed !== entry.seed ||
         run.setup.mapUid !== entry.runs[index].mapUid || run.setup.botTickInterval !== entry.runs[index].interval))
       throw new Error('The logs do not match the matrix seed, map, or bot intervals.');
+    checkMatrixTiming(entry, loaded);
     for (const [index, run] of loaded.entries()) {
       runs[index] = run;
       inputs[index].value = '';
