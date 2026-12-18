@@ -383,6 +383,55 @@ test('the first attempt is selectable during a retry and opens beside the final 
   assert.match(ui.byId('matrix-status').contents, /Source attempt.*Incomplete pair/);
 });
 
+test('earlier attempts stay ordered and keep their own cutoff after repeated resumes', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  a.observation = {...a.observation, observedThroughTick: 2800, tickLimit: 2800};
+  const attempt = (directory, tick) => {
+    const observation = {...a.observation, exact: false, stopReason: 'wall_timeout', observedThroughTick: tick};
+    const b = {...a, setup: {...a.setup, botTickInterval: 4}, observation};
+    const runs = [a, b].map((run, index) => ({
+      log: `${directory}/${index}.json`, interval: run.setup.botTickInterval, observation: run.observation,
+      firstAttackTick: 1800, firstAttackMs: 72000,
+    }));
+    return {
+      entry: {status: 'incomplete', commonFollowUpMs: (tick - 1800) * 40, runs},
+      files: [matrixFile(runs[0].log, a), matrixFile(runs[1].log, b)],
+    };
+  };
+  const older = attempt('older', 2500);
+  const newer = attempt('newer', 2525);
+  const source = attempt('source', 2550);
+  const entry = {
+    status: 'running', map: 'warwind.oramap', seed: 42,
+    earlierAttempts: [older.entry, newer.entry], sourceAttempt: source.entry,
+  };
+  folder.files = [matrixFile('summary.json', {version: 1, pairs: [entry]}),
+    ...older.files, ...newer.files, ...source.files];
+  await folder.listeners.get('change')();
+  assert.equal(selector.children.length, 4);
+  const checks = [['Earlier attempt 1', '28.00'], ['Earlier attempt 2', '29.00'], ['Source attempt', '30.00']];
+  for (const [index, [label, cutoff]] of checks.entries()) {
+    assert.match(selector.children[index + 1].contents, new RegExp(label));
+    selector.value = String(index);
+    await selector.listeners.get('change')();
+    assert.match(ui.byId('matrix-status').contents, new RegExp(label + '.*Loaded'));
+    const jump = ui.byId('combat-shared-window');
+    assert.equal(jump.contents, 'Jump to provisional cutoff');
+    jump.listeners.get('click')();
+    assert.equal(ui.byId('combat-time').value, cutoff);
+  }
+
+  folder.files = folder.files.filter(file => file.webkitRelativePath !== 'matrix-test/older/1.json');
+  await folder.listeners.get('change')();
+  assert.equal(selector.children.length, 3);
+  assert.match(selector.children[1].contents, /Earlier attempt 2/);
+  assert.match(ui.byId('matrix-rows').contents, /Earlier attempt 1/);
+});
+
 test('a failed retry keeps the archived comparison when the fallback export is missing', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');

@@ -443,7 +443,7 @@ class MatrixVerificationTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             output = Path(directory)
-            archived = runner["copy_source_attempt"](output, "pair-001", self.viewer.resolve(), attempts[launches[0]])
+            archived = runner["copy_source_attempt"](output, "pair-001", self.viewer.resolve(), attempts[launches[0]][0])
             self.assertEqual(archived["commonFollowUpMs"], 1800)
             for previous, copied in zip(self.pair["runs"], archived["runs"]):
                 self.assertEqual((output / copied["log"]).read_bytes(), (self.viewer / previous["log"]).read_bytes())
@@ -472,7 +472,80 @@ class MatrixVerificationTests(unittest.TestCase):
         options = Namespace(retry_matrix=self.viewer, timeout=120, platform=None, checkpoint_ticks=None)
         launches, _, attempts = runner["prepare_matrix_retry"](options)
         self.assertEqual(launches, [("warwind.oramap", 42)])
-        self.assertEqual(attempts[launches[0]], self.pair["firstAttempt"])
+        self.assertEqual(attempts[launches[0]], [self.pair["firstAttempt"]])
+
+    def test_retry_preserves_earlier_attempts_and_skips_a_damaged_archive(self):
+        def timeout_attempt(directory, tick):
+            attempt = {"status": "incomplete", "commonFollowUpMs": (tick - 200) * 20, "runs": []}
+            for record in self.pair["runs"]:
+                match_log = json.loads((self.viewer / record["log"]).read_bytes())
+                archived = {**record, "log": f"{directory}/{Path(record['log']).name}"}
+                if archived["interval"] == 4:
+                    match_log["observation"].update(stopReason="wall_timeout", exact=False, observedThroughTick=tick)
+                archived["observation"] = match_log["observation"]
+                self.write_log(archived, match_log)
+                attempt["runs"].append(archived)
+            return attempt
+
+        older = timeout_attempt("oldest", 280)
+        source = timeout_attempt("source", 285)
+        first = timeout_attempt("first", 290)
+        first["observations"] = [run["observation"] for run in first["runs"]]
+        self.pair.update(status="interrupted", earlierAttempts=[older], sourceAttempt=source, firstAttempt=first)
+        del self.pair["runs"]
+        options = Namespace(retry_matrix=self.viewer, timeout=None, platform=None, checkpoint_ticks=None)
+
+        self.assertEqual(self.verify()[2], "")
+        launches, _, attempts = runner["prepare_matrix_retry"](options)
+        self.assertEqual(attempts[launches[0]], [older, source, first])
+
+        with TemporaryDirectory() as directory:
+            engine = Path(directory)
+            (engine / "ra/v2").mkdir(parents=True)
+            (engine / "bin").mkdir()
+            (engine / "bin/OpenRA.dll").touch()
+            args = [str(engine), "--content", str(engine), "--output", str(engine),
+                    "--retry-matrix", str(self.viewer)]
+            with patch.dict(main.__globals__, {"run_session": Mock(side_effect=KeyboardInterrupt)}), \
+                    patch("shutil.which", return_value="/dotnet"), \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(args), 130)
+            manifest, = engine.glob("matrix-*/viewer/summary.json")
+            next_summary = json.loads(manifest.read_bytes())
+            entry, = next_summary["pairs"]
+            copied_history = [*entry["earlierAttempts"], entry["sourceAttempt"]]
+            self.assertEqual([item["commonFollowUpMs"] for item in copied_history], [1600, 1700, 1800])
+            self.assertEqual(len({run["log"] for item in copied_history for run in item["runs"]}), 6)
+            runner["verify_archived_attempts"](manifest.parent.resolve(), next_summary, entry)
+            for before, after in zip([older, source, first], copied_history):
+                for original_log, copied_log in zip(before["runs"], after["runs"]):
+                    self.assertEqual((self.viewer / original_log["log"]).read_bytes(),
+                                     (manifest.parent / copied_log["log"]).read_bytes())
+
+        corrupted = self.viewer / older["runs"][1]["log"]
+        corrupted.write_bytes(corrupted.read_bytes() + b" ")
+        code, _, errors = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("Earlier attempt 1: SHA-256 mismatch", errors)
+        with redirect_stderr(io.StringIO()) as retry_errors:
+            _, _, recovered = runner["prepare_matrix_retry"](options)
+        self.assertEqual(recovered[launches[0]], [source, first])
+        self.assertIn("source logs could not be archived", retry_errors.getvalue())
+
+        # The fallback result of a launch failure is another copy of the first attempt.
+        fallback = {
+            "status": "incomplete", "runs": [], "commonFollowUpMs": first["commonFollowUpMs"],
+        }
+        for record in first["runs"]:
+            original_log = json.loads((self.viewer / record["log"]).read_bytes())
+            copied = {**record, "log": "fallback/" + Path(record["log"]).name}
+            self.write_log(copied, original_log)
+            fallback["runs"].append(copied)
+        self.pair.update(fallback, retryError="Client failed to start.")
+        self.assertEqual(self.verify()[0], 1)
+        with redirect_stderr(io.StringIO()):
+            _, _, recovered = runner["prepare_matrix_retry"](options)
+        self.assertEqual(recovered[launches[0]], [source, first])
 
     def test_retries_only_unfinished_pairs_with_original_settings(self):
         self.summary["requestedCheckpointTicks"] = 250
