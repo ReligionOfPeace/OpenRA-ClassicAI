@@ -57,6 +57,23 @@ The comparison checks run with:
 python3 -m unittest discover -s tools/bot-observatory -p 'test_*.py'
 ```
 
+## Compare production over the same match time
+
+Use **Jump to shared production cutoff** below the resource charts to move
+the match cursor to the earlier production endpoint. Queue and completion
+counts include jobs at that endpoint. Funds and payments use the last
+recorded resource sample at or before the cursor, and each card labels the
+sample time. The dashed line marks the cutoff when one trace extends farther.
+
+You can keep inspecting the longer trace beyond that point. The shorter
+card identifies where its observations end. Production deltas and paired
+queue highlights appear only within the shared window. Timed-out traces
+and older logs without an observation endpoint have a provisional cutoff.
+For the older logs, the last resource sample bounds the comparison.
+
+`--compare-logs` prints production totals for each recording and, when
+the endpoints differ, totals through the shared production cutoff.
+
 ## Record a cadence pair
 
 On an Observatory checkout the exporter is already integrated. Build directly

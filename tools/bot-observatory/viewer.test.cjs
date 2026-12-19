@@ -235,6 +235,61 @@ test('shared cutoff uses the exact observation tick before rounding its display'
   assert.match(ui.byId('combat-summaries').children[1].contents, /1 tracked loss /);
 });
 
+test('production comparison uses the exact shared endpoint and preserves the longer trace', async () => {
+  const ui = viewer();
+  const short = ui.sample();
+  const long = ui.sample();
+  short.setup.timestepMs = long.setup.timestepMs = 3;
+  short.observation.observedThroughTick = short.observation.tickLimit = 2501;
+  long.observation.observedThroughTick = long.observation.tickLimit = 2600;
+  long.setup.botTickInterval = 4;
+  long.economy.jobs.push({ id: 5, queue: 'Building', item: 'late', name: 'Long-only production',
+    isBuilding: true, queuedAt: 2502, cost: 100, cashPaid: 0, orePaid: 0,
+    cashRefunded: 0, oreRefunded: 0, payments: [], fundingWaits: [], pauses: [] });
+
+  await ui.load(short, 'a');
+  assert.equal(ui.byId('economy-shared').hidden, true);
+  await ui.load(long, 'b');
+  assert.equal(ui.byId('error').contents, '');
+  assert.equal(ui.byId('economy-shared').hidden, false);
+  assert.match(ui.byId('economy-shared-note').contents, /7\.503 s match time.*Run A/);
+  const difference = ui.byId('economy-difference');
+  const filter = ui.byId('different-choices');
+  assert.equal(difference.hidden, true);
+  assert.equal(filter.disabled, true);
+  assert.match(ui.byId('production-comparison').contents, /Long-only production/);
+  assert.match(ui.byId('economy-balances').children[0].contents, /Observation ended at 7\.503 s/);
+
+  ui.byId('economy-shared-jump').listeners.get('click')();
+  assert.equal(ui.byId('economy-position').value, '7.51');
+  assert.equal(difference.hidden, false);
+  assert.match(difference.contents, /0 queued.*0 completed/);
+  assert.equal(filter.disabled, false);
+  assert.doesNotMatch(ui.byId('production-comparison').contents, /Long-only production/);
+
+  const cursor = ui.byId('economy-time');
+  cursor.value = '7.52';
+  cursor.listeners.get('input')();
+  assert.equal(difference.hidden, true);
+  assert.equal(filter.disabled, true);
+  assert.match(ui.byId('production-comparison').contents, /Long-only production/);
+});
+
+test('production comparison labels historical coverage and hides the cutoff when either trace is absent', async () => {
+  const ui = viewer();
+  const a = ui.sample();
+  const b = ui.sample();
+  delete a.observation;
+  await ui.load(a, 'a');
+  await ui.load(b, 'b');
+  assert.match(ui.byId('economy-shared-note').contents, /Provisional shared production cutoff/);
+  assert.match(ui.byId('economy-shared-jump').contents, /Jump to provisional production cutoff/);
+  delete b.economy;
+  await ui.load(b, 'b');
+  assert.equal(ui.byId('economy-shared').hidden, true);
+  assert.equal(ui.byId('economy-difference').hidden, true);
+});
+
 function matrixFile(relativePath, content) {
   return {
     name: relativePath.split('/').at(-1),

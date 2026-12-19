@@ -214,6 +214,44 @@ def pair_completed(matches, benchmark_limit=None):
                observation["observedThroughTick"] == benchmark_limit for observation in observations)
 
 
+def production_at(match, tick):
+    economy = match["economy"]
+    jobs = [job for job in economy["jobs"] if job["queuedAt"] <= tick]
+    completed = sum(job.get("completedAt") is not None and job["completedAt"] <= tick for job in jobs)
+    sample = next((sample for sample in reversed(economy["samples"]) if sample["tick"] <= tick), None)
+    return len(jobs), completed, sample
+
+
+def format_match_time(milliseconds):
+    decimals = 3 if milliseconds % 10 else 2
+    return f"{milliseconds / 1000:.{decimals}f} s"
+
+
+def print_production(matches):
+    timesteps = [match["setup"]["timestepMs"] for match in matches]
+    endpoints = [match["observation"]["observedThroughTick"] * timestep
+                 for match, timestep in zip(matches, timesteps)]
+
+    def print_rows(end_times, show_sample_time=False):
+        for label, match, timestep, end_ms in zip(("A", "B"), matches, timesteps, end_times):
+            queued, completed, sample = production_at(match, end_ms // timestep)
+            finance = "funds unobserved"
+            if sample is not None:
+                finance = f"{sample['productionPaid']:>6,} paid  {sample['productionRefunded']:>5,} refunded"
+                if show_sample_time:
+                    finance += f"  funds sampled at {format_match_time(sample['tick'] * timestep)}"
+            print(f"  {label} {queued:>3} queued  {completed:>3} completed  {finance}")
+
+    print("Production through each recorded cutoff")
+    print_rows(endpoints)
+    if endpoints[0] != endpoints[1]:
+        end_ms = min(endpoints)
+        provisional = any(match["observation"].get("exact") is not True for match in matches)
+        qualifier = "provisional " if provisional else ""
+        print(f"Production through the {qualifier}shared match cutoff at {format_match_time(end_ms)}")
+        print_rows((end_ms, end_ms), show_sample_time=True)
+
+
 def print_comparison(a, b, benchmark_limit=None):
     validate_pair_controls(a, b)
     stopped_as_planned = pair_completed((a, b), benchmark_limit)
@@ -230,14 +268,7 @@ def print_comparison(a, b, benchmark_limit=None):
         delta = "—" if None in values else f"{second - first:+.2f} s"
         print(f"{milestone:>20}  A {first_text:>9}  B {second_text:>9}  Δ {delta:>9}")
     if a.get("economy") and b.get("economy"):
-        print("Production through each recorded cutoff")
-        for label, match in zip(("A", "B"), (a, b)):
-            economy = match["economy"]
-            sample = economy["samples"][-1]
-            jobs = economy["jobs"]
-            completed = sum(job.get("completedAt") is not None for job in jobs)
-            print(f"  {label} {len(jobs):>3} queued  {completed:>3} completed  "
-                  f"{sample['productionPaid']:>6,} paid  {sample['productionRefunded']:>5,} refunded")
+        print_production((a, b))
     if a.get("squadTimeline") and b.get("squadTimeline"):
         print("Squads through each recorded cutoff")
         for label, match in zip(("A", "B"), (a, b)):

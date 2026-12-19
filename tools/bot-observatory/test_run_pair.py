@@ -51,6 +51,29 @@ class CombatComparisonTests(unittest.TestCase):
         self.assertIn("B first attack unobserved through 6.00 s", text)
 
 
+    def test_production_comparison_counts_events_at_the_exact_shared_endpoint(self):
+        short = match(None, 101)
+        long = match(None, 110)
+        for run in (short, long):
+            run["setup"]["timestepMs"] = 3
+            run["observation"]["exact"] = True
+            run["economy"] = {
+                "samples": [{"tick": 99, "productionPaid": 200, "productionRefunded": 0}],
+                "jobs": [{"queuedAt": 100, "completedAt": 101}],
+            }
+        long["economy"]["jobs"].append({"queuedAt": 102, "completedAt": 103})
+        long["economy"]["samples"].append({"tick": 102, "productionPaid": 350, "productionRefunded": 0})
+
+        text = self.compare(short, long)
+        individual, shared = text.split("Production through the shared match cutoff at 0.303 s")
+        self.assertIn("B   2 queued    2 completed", individual)
+        self.assertIn("350 paid", individual)
+        self.assertIn("A   1 queued    1 completed", shared)
+        self.assertIn("B   1 queued    1 completed", shared)
+        self.assertNotIn("350 paid", shared)
+        self.assertEqual(shared.count("funds sampled at 0.297 s"), 2)
+
+
 class SavedComparisonTests(unittest.TestCase):
     def test_saved_logs_are_compared_without_engine_or_content(self):
         with TemporaryDirectory() as directory:
