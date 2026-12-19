@@ -296,7 +296,16 @@ and random settings.
 python3 tools/bot-observatory/run-pair.py --compare-matrices ./baseline/viewer ./candidate/viewer
 ```
 
-The comparison verifies both matrices before checking log hashes. Differences
+To compare a completed pair while the rest of a batch is recording, add
+`--pair` with the map filename and seed. Repeat the option for multiple pairs.
+Each selection must be complete and verify in both exports.
+
+```sh
+python3 tools/bot-observatory/run-pair.py --compare-matrices ./baseline/viewer ./candidate/viewer \
+  --pair ore-gardens.oramap 43
+```
+
+The comparison verifies the selected pairs and their archives before checking final log hashes. Differences
 in the requested checkpoint interval or timeout are allowed. A changed log
 or mismatched batch exits with status 1. The command includes recorded
 stop ticks when endpoints differ. An exact `match_ended` endpoint is the

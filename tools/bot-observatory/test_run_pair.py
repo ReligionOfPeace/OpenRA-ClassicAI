@@ -563,6 +563,39 @@ class MatrixVerificationTests(unittest.TestCase):
             self.assertEqual(result.exception.code, 1)
             self.assertIn("Matrix settings differ: bot", errors.getvalue())
 
+    def test_compares_selected_pairs_in_different_or_unfinished_matrices(self):
+        self.assertEqual(self.verify()[0], 0)
+        with TemporaryDirectory() as directory:
+            candidate = Path(directory) / "viewer"
+            shutil.copytree(self.viewer, candidate)
+            manifest = candidate / "summary.json"
+            summary = json.loads(manifest.read_bytes())
+            extra = {"map": "blitz.oramap", "seed": 7, "status": "running"}
+            summary["pairs"].append(extra)
+            manifest.write_text(json.dumps(summary), encoding="utf-8")
+            flags = ["--compare-matrices", str(self.viewer), str(candidate)]
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main([*flags, "--pair", "warwind.oramap", "42"]), 0)
+            self.assertIn("2/2 match logs byte-identical.", output.getvalue())
+            for options, expected in [
+                ([], "must occur once and be completed"),
+                (["--pair", "blitz.oramap", "7"], "Missing requested pairs"),
+                (["--pair", "blitz.oramap", "invalid"], "Invalid --pair selection"),
+                (["--pair", "warwind.oramap", "42"] * 2, "must be unique"),
+            ]:
+                errors = io.StringIO()
+                with redirect_stderr(errors), self.assertRaises(SystemExit):
+                    main([*flags, *options])
+                self.assertIn(expected, errors.getvalue())
+
+            summary["pairs"].append(summary["pairs"][0])
+            manifest.write_text(json.dumps(summary), encoding="utf-8")
+            errors = io.StringIO()
+            with redirect_stderr(errors), self.assertRaises(SystemExit):
+                main([*flags, "--pair", "warwind.oramap", "42"])
+            self.assertIn("must occur once and be completed", errors.getvalue())
+
     def test_retry_archives_verified_source_logs_and_reruns_damaged_sources(self):
         record = self.pair["runs"][1]
         run = json.loads((self.viewer / record["log"]).read_bytes())

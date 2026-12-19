@@ -676,10 +676,12 @@ def verify_matrix(argv):
     return 0 if all_complete else 1
 
 
-def complete_matrix_pairs(viewer, summary):
+def complete_matrix_pairs(viewer, summary, selected=None):
     pairs = {}
     for pair in summary["pairs"]:
         key = matrix_pair_key(pair)
+        if selected is not None and key not in selected:
+            continue
         name = f"{key[0]} seed {key[1]}"
         if key in pairs or pair["status"] != "completed":
             raise ValueError(f"{name} must occur once and be completed.")
@@ -689,13 +691,27 @@ def complete_matrix_pairs(viewer, summary):
         except MATRIX_DATA_ERRORS as error:
             raise ValueError(f"{name}: {error}") from error
         pairs[key] = pair
+    if selected is not None and selected - pairs.keys():
+        missing = sorted(selected - pairs.keys())
+        names = ", ".join(f"{name} seed {seed}" for name, seed in missing)
+        raise ValueError(f"{viewer}: Missing requested pairs: {names}.")
     return pairs
 
 
 def compare_matrices(argv):
-    parser = argparse.ArgumentParser(description="Check whether two complete matrices have byte-identical match logs.")
+    parser = argparse.ArgumentParser(description="Check whether recorded matrix pairs have byte-identical match logs.")
     parser.add_argument("--compare-matrices", type=Path, nargs=2, required=True, metavar=("BASELINE", "CANDIDATE"))
+    parser.add_argument("--pair", action="append", nargs=2, metavar=("MAP.oramap", "SEED"),
+                        help="Compare one completed map and seed in both matrices. Repeat to select multiple pairs.")
     args = parser.parse_args(argv)
+    selected = None
+    if args.pair:
+        try:
+            selected = {matrix_pair_key({"map": name, "seed": int(seed)}) for name, seed in args.pair}
+        except ValueError as error:
+            parser.error(f"Invalid --pair selection: {error}")
+        if len(selected) != len(args.pair):
+            parser.error("Each --pair selection must be unique.")
     folders = [folder.resolve() for folder in args.compare_matrices]
     try:
         baseline, candidate = [read_matrix_summary(folder) for folder in folders]
@@ -711,7 +727,7 @@ def compare_matrices(argv):
             changed.append("bot")
         if changed:
             raise ValueError("Matrix settings differ: " + ", ".join(changed))
-        a, b = [complete_matrix_pairs(folder, summary) for folder, summary in zip(folders, (baseline, candidate))]
+        a, b = [complete_matrix_pairs(folder, summary, selected) for folder, summary in zip(folders, (baseline, candidate))]
         if a.keys() != b.keys():
             raise ValueError("The matrices do not contain the same map and seed pairs.")
     except (OSError, KeyError, TypeError, ValueError) as error:
