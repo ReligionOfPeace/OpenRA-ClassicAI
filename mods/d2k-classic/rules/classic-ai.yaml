@@ -79,8 +79,6 @@ Player:
 		RequiresCondition: (enable-omnius-ai || enable-vidious-ai || enable-gladius-ai) && (!classic-ai-override || !classic-easy-ai)
 	BuildingRepairBotModule:
 		RequiresCondition: (enable-omnius-ai || enable-vidious-ai || enable-gladius-ai) && (!classic-ai-override || !classic-easy-ai)
-	McvManagerBotModule:
-		RequiresCondition: (enable-omnius-ai || enable-vidious-ai || enable-gladius-ai) && (!classic-ai-override || !classic-easy-ai)
 	HarvesterBotModule:
 		RequiresCondition: (enable-omnius-ai || enable-vidious-ai || enable-gladius-ai) && !classic-ai-override
 	HarvesterBotModule@classic-easy:

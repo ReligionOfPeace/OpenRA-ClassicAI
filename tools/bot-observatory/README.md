@@ -94,9 +94,10 @@ to select a different preset on stock maps. The fixed benchmark stays on Classic
 Matrices record the selected preset, and retries inherit it from the original matrix.
 Legacy matrices without the field are treated as Classic Normal. The verifier and
 viewer check the preset against the recorded matches. The viewer shows the
-recorded difficulty on each run and in the batch results. Classic Easy changes human
-player rules, so bot-only runs verify its selection and recording. Each run ends
-when the match ends,
+recorded difficulty on each run and in the batch results. `--intervals` overrides
+the recorded bot's update interval. Other preset behavior still applies, including
+the order quotient and enabled bot modules. Classic Easy gives gameplay bonuses
+to human players, whose bonuses require a human-player test. Each run ends when the match ends,
 all four milestones occur, or the wall-clock timeout expires. You can also
 set a simulation cutoff with `--max-ticks`. Import the two `match-*.json`
 files in the viewer. Missing events appear as dashes. The comparison reports
