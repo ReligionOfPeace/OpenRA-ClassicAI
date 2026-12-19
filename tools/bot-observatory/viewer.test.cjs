@@ -246,6 +246,8 @@ test('shared cutoff uses the exact observation tick before rounding its display'
 
   ui.byId('combat-shared-window').listeners.get('click')();
   assert.equal(ui.byId('combat-position').value, '2.10');
+  assert.match(ui.byId('combat-shared-note').contents, /Shared cutoff: 2\.103 s/);
+  assert.equal(ui.byId('combat-time').getAttribute('aria-valuetext'), '2.103 s after first attack order');
   const [shortRun, longRun] = ui.byId('combat-summaries').children;
   assert.match(shortRun.contents, /1 tracked loss /);
   assert.match(longRun.contents, /0 tracked losses /);

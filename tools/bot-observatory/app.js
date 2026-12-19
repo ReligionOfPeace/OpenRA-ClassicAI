@@ -335,7 +335,7 @@ inputs.forEach((input, index) => {
 
 function matrixTime(milliseconds) {
   return Number.isSafeInteger(milliseconds) && milliseconds >= 0
-    ? (milliseconds / 1000).toFixed(2) + ' s' : '';
+    ? (milliseconds / 1000).toFixed(milliseconds % 10 ? 3 : 2) + ' s' : '';
 }
 
 const matrixStates = new Map([
@@ -398,8 +398,7 @@ function renderBatchRow(entry, map, available, attempt) {
     : entry.status === 'completed' || entry.status === 'incomplete' ? 'Unavailable' : '—';
   const combatCell = cell(row, 'td', cutoffText);
   const productionMs = entry.commonProductionMs;
-  const productionCutoff = Number.isSafeInteger(productionMs) && productionMs >= 0
-    ? (productionMs / 1000).toFixed(productionMs % 10 ? 3 : 2) + ' s' : '';
+  const productionCutoff = matrixTime(productionMs);
   const productionCell = cell(row, 'td', productionCutoff
     ? productionCutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
     : productionMs === null ? 'Unavailable' : '—');

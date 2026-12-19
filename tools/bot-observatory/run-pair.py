@@ -618,7 +618,7 @@ def format_cutoff(cutoff, provisional=False):
     if cutoff is None:
         return "no shared cutoff"
     suffix = " (provisional)" if provisional else ""
-    return f"{cutoff / 1000:.2f} s shared cutoff{suffix}"
+    return f"{format_match_time(cutoff)} shared cutoff{suffix}"
 
 
 def verify_matrix(argv):

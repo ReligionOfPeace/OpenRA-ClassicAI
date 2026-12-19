@@ -34,6 +34,8 @@ const combatViewer = (() => {
   const isUnit = unit => unit && whole(unit.id) && label(unit.name) && label(unit.type);
   const unitLabel = unit => unit.name + ' #' + unit.id;
   const duration = value => value.toFixed(2) + ' s';
+  const exactDuration = value => Math.abs(value * 100 - Math.round(value * 100)) < 1e-7
+    ? duration(value) : value.toFixed(3) + ' s';
   const roundUp = time => Math.ceil(time * 100 - 1e-7) / 100;
   const timestep = run => (run.setup.timestepMs ?? 1000 / run.setup.tickRate) / 1000;
   const latestTick = trace => trace?.events.at(-1)?.tick ?? 0;
@@ -158,7 +160,7 @@ const combatViewer = (() => {
 
     const limiting = covered.filter(model => Math.abs(eventTime(model, model.end) - sharedCutoff) < 1e-7);
     const source = limiting.length === covered.length ? 'both runs' : 'Run ' + (limiting[0].index ? 'B' : 'A');
-    return (provisional ? 'Provisional shared cutoff: ' : 'Shared cutoff: ') + duration(sharedCutoff) + ' after each first attack order, set by ' + source + '.';
+    return (provisional ? 'Provisional shared cutoff: ' : 'Shared cutoff: ') + exactDuration(sharedCutoff) + ' after each first attack order, set by ' + source + '.';
   }
 
   const relative = () => clock.value === 'elapsed';
@@ -368,7 +370,8 @@ const combatViewer = (() => {
     const time = inspectTime();
     if (aligned) {
       position.value = time.toFixed(2);
-      slider.setAttribute('aria-valuetext', duration(time) + ' after first attack order');
+      slider.setAttribute('aria-valuetext',
+        (atSharedCutoff ? exactDuration(time) : duration(time)) + ' after first attack order');
     }
     if (!aligned && mixed)
       byId('combat-match-note').textContent = 'Use Inspect at above to inspect both clocks. One run is a simulated example.';
