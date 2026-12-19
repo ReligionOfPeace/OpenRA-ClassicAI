@@ -469,10 +469,11 @@ const matrixCutoffViews = {
   production: {jump: economyViewer.jumpToSharedCutoff, heading: '#economy-title'},
 };
 
-async function openMatrixPair(pair, kind) {
+async function openMatrixPair(pair, kind, restore = null) {
   if (!pair || matrixPairs[Number(pair.value)] !== pair) return;
   const request = {pair, kind};
   pendingMatrixOpen = request;
+  setMatrixRestore(restore);
   try {
     if (activeMatrixPair !== pair || matrixPair.value !== pair.value) {
       matrixPair.value = pair.value;
@@ -628,7 +629,7 @@ matrixFolder.addEventListener('change', async () => {
     }
     const openPair = matchingPair(openingIdentity);
     if (openPair) {
-      await openMatrixPair(openPair, opening.kind);
+      await openMatrixPair(openPair, opening.kind, restore);
       announceNewMatrixPairs(openPair, identities, previous);
       return;
     }
@@ -736,7 +737,6 @@ async function readMatrixRun(file, record) {
 }
 
 async function loadMatrixPair(preserveView = false) {
-  if (!preserveView) setMatrixRestore(null);
   if (!matrixPair.value) {
     setActiveMatrixPair(null);
     for (const index of loadVersions.keys()) ++loadVersions[index];

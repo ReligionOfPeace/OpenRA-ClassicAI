@@ -1021,8 +1021,10 @@ test('refreshing a batch follows a cutoff selected while its logs are loading', 
     sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
   }))};
   const refreshed = matrixFile('summary.json', {version: 1, pairs: [pair, sibling]});
-  folder.files = [refreshed, first, second,
-    ...sibling.runs.map((record, index) => matrixFile(record.log, siblingRuns[index]))];
+  const [siblingFirst, siblingSecond] = sibling.runs.map((record, index) => matrixFile(record.log, siblingRuns[index]));
+  let finishSiblingRead;
+  folder.files = [refreshed, first, second, siblingFirst, {...siblingSecond, arrayBuffer: () =>
+    new Promise(resolve => { finishSiblingRead = resolve; })}];
   await folder.listeners.get('change')();
   assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
   assert.match(ui.byId('matrix-status').contents, /Log checksums verified.*1 new recorded pair available/);
@@ -1037,6 +1039,27 @@ test('refreshing a batch follows a cutoff selected while its logs are loading', 
   await opening;
   assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
   assert.equal(ui.byId('combat-position').value, '28.00');
+
+  const siblingCutoff = rows.children[1].children.at(-2).children[0];
+  const openingSibling = siblingCutoff.listeners.get('click')();
+  folder.files = [refreshed, first, second, siblingFirst,
+    matrixFile(sibling.runs[1].log, {...siblingRuns[1], label: 'Changed sibling recording'})];
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs/);
+  assert.equal(ui.byId('combat-position').value, '28.00');
+  assert.match(ui.byId('comparison').contents, /seed 42/);
+  assert.equal(ui.byId('combat-matrix-return').hidden, false);
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  assert.equal(ui.byId('matrix-summary').focused, true);
+  finishSiblingRead(await siblingSecond.arrayBuffer());
+  await openingSibling;
+
+  folder.files = [refreshed, first, second, siblingFirst, siblingSecond];
+  await folder.listeners.get('change')();
+  assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
+  const recovered = rows.children[0].children.at(-2).children[0];
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  assert.equal(recovered.focused, true);
 });
 
 test('clearing the pair selection cancels a pending matrix import', async () => {
