@@ -238,8 +238,8 @@ positions and the viewer announces newly available pairs that have log
 checksums. **Back to Batch results** returns to the cutoff that opened the
 comparison when that control is available. If the attempt is missing from the
 new folder or its logs fail verification, the previous comparison stays
-visible. Reopen a folder with that attempt and both valid logs to restore the
-selection. If a refresh arrives while a chosen pair is loading, the viewer
+visible and **Back to Batch results** focuses the table summary. Reopen a
+folder with that attempt and both valid logs to restore the selection. If a refresh arrives while a chosen pair is loading, the viewer
 continues that selection with the matching logs from the refreshed folder.
 A selected cutoff opens after those logs pass verification.
 

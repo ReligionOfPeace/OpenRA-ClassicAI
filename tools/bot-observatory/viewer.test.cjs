@@ -702,6 +702,12 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs/);
   assert.equal(selector.value, '');
   assert.equal(combat.value, '5.00');
+  const back = ui.byId('combat-matrix-return');
+  assert.equal(back.hidden, false);
+  ui.byId('matrix-overview').open = false;
+  back.listeners.get('click')();
+  assert.equal(ui.byId('matrix-overview').open, true);
+  assert.equal(ui.byId('matrix-summary').focused, true);
 
   const repaired = matrixFile('archive/b.json', timeout);
   const files = [currentFiles[0], currentFiles[1], repaired, ...currentFiles.slice(3)];

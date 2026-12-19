@@ -184,6 +184,7 @@ const matrixPicker = document.querySelector('#matrix-picker');
 const matrixPair = document.querySelector('#matrix-pair');
 const matrixStatus = document.querySelector('#matrix-status');
 const matrixOverview = document.querySelector('#matrix-overview');
+const matrixSummary = document.querySelector('#matrix-summary');
 const matrixContext = document.querySelector('#matrix-context');
 const matrixRows = document.querySelector('#matrix-rows');
 const matrixReturnButtons = ['combat', 'economy'].map(kind => document.querySelector('#' + kind + '-matrix-return'));
@@ -355,20 +356,24 @@ const matrixStates = new Map([
   ['pending', 'Pending'],
 ]);
 
+function setMatrixRestore(restore) {
+  pendingMatrixRestore = restore;
+  for (const button of matrixReturnButtons) button.hidden = !activeMatrixPair && !restore;
+}
+
 function setActiveMatrixPair(pair) {
   activeMatrixPair?.button.removeAttribute('aria-current');
   activeMatrixPair = pair;
-  pendingMatrixRestore = null;
   matrixCutoffOrigin = null;
   activeMatrixPair?.button.setAttribute('aria-current', 'true');
-  for (const button of matrixReturnButtons) button.hidden = !pair;
+  setMatrixRestore(null);
 }
 
 for (const button of matrixReturnButtons) {
   button.addEventListener('click', () => {
     matrixOverview.open = true;
     const pair = activeMatrixPair;
-    (pair?.cutoffs[matrixCutoffOrigin] ?? pair?.button)?.focus();
+    (pair?.cutoffs[matrixCutoffOrigin] ?? pair?.button ?? matrixSummary).focus();
   });
 }
 
@@ -617,7 +622,7 @@ matrixFolder.addEventListener('change', async () => {
       }
     }
     if (restore?.identity) {
-      pendingMatrixRestore = restore;
+      setMatrixRestore(restore);
       const matches = matrixPairs.filter((_, index) => identities[index] === restore.identity);
       if (matches.length === 1) {
         matrixPair.value = matches[0].value;
@@ -720,7 +725,7 @@ async function readMatrixRun(file, record) {
 }
 
 async function loadMatrixPair(preserveView = false) {
-  if (!preserveView) pendingMatrixRestore = null;
+  if (!preserveView) setMatrixRestore(null);
   if (!matrixPair.value) {
     setActiveMatrixPair(null);
     for (const index of loadVersions.keys()) ++loadVersions[index];
