@@ -231,14 +231,19 @@ logs must agree on the remaining recorded controls, including lobby options.
 A pair's status must agree with the recorded stop reasons. **Log checksums
 verified** confirms both files matched their manifest. Use the command-line
 verifier when browser checksum verification is unavailable. Re-select the
-same folder to read a newer manifest. When
-the new manifest contains the currently selected attempt with the same
-verified log hashes, both clocks keep their positions and the new results
-become available in the table and picker.
+same folder to read a newer manifest. If the folder has no valid manifest,
+the current batch stays available. When the new manifest contains the
+selected attempt with the same verified log hashes, both clocks keep their
+positions and the viewer announces newly available pairs that have log
+checksums. **Back to Batch results** returns to the cutoff that opened the
+comparison when that control is available. If the attempt is missing from the
+new folder or its logs fail verification, the previous comparison stays
+visible. Reopen a folder with that attempt and both valid logs to restore the
+selection.
 
-A completed pair may still have a null cutoff if either first attack was
-unobserved. A failed pair leaves its logs in place, and the remaining pairs
-still run. Add `--retry-timeout` with a value greater than `--timeout` to
+When a first attack was unobserved, the picker and the offline verifier
+list the shared production cutoff if both logs cover production. A failed pair leaves its
+logs in place, and the remaining pairs still run. Add `--retry-timeout` with a value greater than `--timeout` to
 retry once when a log records a wall-clock timeout. The runner keeps the
 original attempt in the portable viewer folder and records its endpoints
 and checksums in the summary. While the retry is running, you can open the

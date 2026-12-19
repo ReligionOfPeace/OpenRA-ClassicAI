@@ -47,6 +47,7 @@ class MatchProfile:
 class VerifiedPair:
     attack_ms: list
     cutoff: Optional[int]
+    production_cutoff: Optional[int] = None
     production_rows: tuple = ()
 
 
@@ -490,12 +491,13 @@ def verify_matrix_pair(viewer, summary, pair, include_production=False):
     if (attacks != [record["firstAttackTick"] for record in records] or
             attack_ms != [record["firstAttackMs"] for record in records] or cutoff != pair["commonFollowUpMs"]):
         raise ValueError("First attack or shared cutoff differs from the recorded endpoint.")
+    production_cutoff = shared_production_ms(matches)
     if "commonProductionMs" in pair:
         recorded = pair["commonProductionMs"]
-        if ((recorded is not None and type(recorded) is not int) or recorded != shared_production_ms(matches)):
+        if (recorded is not None and type(recorded) is not int) or recorded != production_cutoff:
             raise ValueError("Shared production cutoff differs from the recorded endpoint.")
     rows = tuple(production_csv_rows(records, matches, expected_status)) if include_production else ()
-    return VerifiedPair(attack_ms, cutoff, rows)
+    return VerifiedPair(attack_ms, cutoff, production_cutoff, rows)
 
 
 def verify_archived_attempt(viewer, summary, seed, attempt, first=False, include_production=False):
@@ -614,11 +616,13 @@ def missing_matrix_pairs(selected, found):
     return ", ".join(f"{name} seed {seed}" for name, seed in sorted(selected - found))
 
 
-def format_cutoff(cutoff, provisional=False):
-    if cutoff is None:
-        return "no shared cutoff"
+def format_cutoff(result, provisional=False):
     suffix = " (provisional)" if provisional else ""
-    return f"{format_match_time(cutoff)} shared cutoff{suffix}"
+    if result.cutoff is not None:
+        return f"{format_match_time(result.cutoff)} shared cutoff{suffix}"
+    if result.production_cutoff is not None:
+        return f"{format_match_time(result.production_cutoff)} shared production cutoff{suffix}"
+    return "no shared cutoff"
 
 
 def verify_matrix(argv):
@@ -691,10 +695,10 @@ def verify_matrix(argv):
         else:
             detail = integrity
             if integrity == "verified":
-                detail += ", " + format_cutoff(result.cutoff, provisional=status == "incomplete")
+                detail += ", " + format_cutoff(result, provisional=status == "incomplete")
             print(f"{label}: {status} ({detail})")
             for attempt, archive in archives:
-                print(f"  {attempt}: verified, {format_cutoff(archive.cutoff, provisional=True)}")
+                print(f"  {attempt}: verified, {format_cutoff(archive, provisional=True)}")
     if selected is not None and (missing := missing_matrix_pairs(selected, seen)):
         print(f"Missing requested pairs: {missing}.", file=sys.stderr)
         all_complete = False
@@ -979,12 +983,12 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
             entry["error"] = str(error)
             print(f"{entry['map']} seed {seed}: {error}", file=sys.stderr, flush=True)
         write_matrix_summary(viewer, summary)
-    completed = sum(entry["status"] == "completed" for entry in summary["pairs"])
-    comparable = sum(
-        entry["status"] == "completed" and entry["commonFollowUpMs"] is not None for entry in summary["pairs"]
-    )
-    print(f"{completed}/{len(launches)} pairs completed, {comparable} with a shared cutoff. "
-          f"See {viewer / 'summary.json'}.")
+    completed_pairs = [entry for entry in summary["pairs"] if entry["status"] == "completed"]
+    combat_cutoffs = sum(entry["commonFollowUpMs"] is not None for entry in completed_pairs)
+    production_cutoffs = sum(entry["commonProductionMs"] is not None for entry in completed_pairs)
+    completed = len(completed_pairs)
+    print(f"{completed}/{len(launches)} pairs completed, {combat_cutoffs} with a shared combat cutoff "
+          f"and {production_cutoffs} with a shared production cutoff. See {viewer / 'summary.json'}.")
     return 0 if completed == len(launches) else 1
 
 

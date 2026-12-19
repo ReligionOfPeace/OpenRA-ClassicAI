@@ -146,15 +146,20 @@ class MatrixTests(unittest.TestCase):
                 first = match(100, 300)
                 second = match(None if pair.map == "blitz.oramap" else 200, 300)
                 for interval, run in zip(args.intervals, (first, second)):
+                    if pair.map == "blitz.oramap":
+                        run["economy"] = {"samples": [], "jobs": []}
                     run["setup"]["mapUid"] = "a" * 40
                     folder = session / f"interval-{interval}"
                     folder.mkdir()
                     (folder / "match-test.json").write_text(json.dumps(run), encoding="utf-8")
                 return True, (first, second)
 
+            output = io.StringIO()
             with patch.dict(runner_matrix.__globals__, {"run_session": run_case}), \
-                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    redirect_stdout(output), redirect_stderr(io.StringIO()):
                 self.assertEqual(runner_matrix(args), 1)
+            self.assertIn("3/4 pairs completed, 2 with a shared combat cutoff and "
+                          "1 with a shared production cutoff.", output.getvalue())
 
             manifest, = root.glob("matrix-*/viewer/summary.json")
             summary = json.loads(manifest.read_text(encoding="utf-8"))
@@ -165,7 +170,7 @@ class MatrixTests(unittest.TestCase):
             self.assertIn("test failure", failed["error"])
             self.assertEqual(no_attack["status"], "completed")
             self.assertIsNone(no_attack["commonFollowUpMs"])
-            self.assertIsNone(no_attack["commonProductionMs"])
+            self.assertEqual(no_attack["commonProductionMs"], 6000)
             self.assertIsNone(no_attack["runs"][1]["firstAttackMs"])
             self.assertEqual([entry["seed"] for entry in (first, second)], [42, 43])
             self.assertEqual(first["commonFollowUpMs"], 2000)
@@ -459,6 +464,23 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertEqual((code, errors), (1, ""))
         self.assertIn("incomplete (verified, no shared cutoff)", output)
         self.assertIn("pending (no pair)", output)
+
+        for record in self.pair["runs"]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            run["economy"] = {"samples": [], "jobs": []}
+            self.write_log(record, run)
+        self.pair["commonProductionMs"] = 3400
+        source = {**self.pair, "runs": []}
+        for record in self.pair["runs"]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            archive_record = {**record, "log": "source/" + Path(record["log"]).name}
+            self.write_log(archive_record, run)
+            source["runs"].append(archive_record)
+        self.pair["sourceAttempt"] = source
+        code, output, errors = self.verify()
+        self.assertEqual((code, errors), (1, ""))
+        self.assertIn("incomplete (verified, 3.40 s shared production cutoff (provisional))", output)
+        self.assertIn("Source attempt: verified, 3.40 s shared production cutoff (provisional)", output)
 
     def test_natural_ending_verifies_at_its_exact_observation_endpoint(self):
         record = self.pair["runs"][0]

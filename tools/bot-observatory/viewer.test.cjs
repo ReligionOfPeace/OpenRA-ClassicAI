@@ -629,9 +629,16 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   selector.value = '0';
   await selector.listeners.get('change')();
   assert.match(ui.byId('matrix-status').contents, /First attempt.*Log checksums verified/);
+  const rows = ui.byId('matrix-rows');
+  const originalCutoff = rows.children[0].children.at(-2).children[0];
+  await originalCutoff.listeners.get('click')();
   const combat = ui.byId('combat-time');
   combat.value = '5.00';
   combat.listeners.get('input')();
+  const production = ui.byId('economy-time');
+  production.value = '42.00';
+  production.listeners.get('input')();
+  ui.flushFrames();
 
   delete entry.firstAttempt;
   entry.sourceAttempt = archived;
@@ -641,18 +648,113 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   folder.files = [matrixFile('summary.json', summary), ...archiveFiles,
     matrixFile('final/a.json', a), matrixFile('final/b.json', b)];
   await folder.listeners.get('change')();
-  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified.*1 new recorded pair available/);
   assert.equal(selector.value, '0');
   assert.equal(combat.value, '5.00');
   assert.match(selector.contents, /Retry/);
-  assert.equal(ui.byId('matrix-rows').children[0].children[2].children.at(-1).getAttribute('aria-current'), 'true');
+  assert.equal(rows.children[0].children[2].children.at(-1).getAttribute('aria-current'), 'true');
+  const restoredCutoff = rows.children[0].children.at(-2).children[0];
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  assert.notEqual(restoredCutoff, originalCutoff);
+  assert.equal(restoredCutoff.focused, true);
 
+  const currentFiles = folder.files;
+  folder.files = currentFiles.filter(file => !file.webkitRelativePath.endsWith('/archive/b.json'));
+  await folder.listeners.get('change')();
+  assert.equal(selector.value, '');
+  assert.match(ui.byId('matrix-status').contents, /previous comparison is still shown/);
+  assert.equal(combat.value, '5.00');
+  assert.equal(ui.byId('economy-position').value, '42.00');
+  folder.files = currentFiles;
+  await folder.listeners.get('change')();
+  assert.equal(selector.value, '0');
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.equal(combat.value, '5.00');
+  assert.equal(ui.byId('economy-position').value, '42.00');
+  const returnedCutoff = rows.children[0].children.at(-2).children[0];
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  assert.equal(returnedCutoff.focused, true);
+
+  const currentRow = ui.byId('matrix-rows').children[0];
+  folder.files = [];
+  await folder.listeners.get('change')();
+  assert.equal(ui.byId('matrix-rows').children[0], currentRow);
+  assert.equal(selector.value, '0');
+  assert.match(ui.byId('matrix-status').contents, /Log checksums verified/);
+
+  let finishManifest;
+  folder.files = [{...currentFiles[0], text: () => new Promise(resolve => { finishManifest = resolve; })}];
+  const stale = folder.listeners.get('change')();
+  folder.files = [matrixFile('unrelated.json', {})];
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /contains summary.json.*previous batch/);
+  finishManifest(JSON.stringify({version: 1, pairs: []}));
+  await stale;
+  assert.equal(ui.byId('matrix-rows').children[0], currentRow);
+  assert.equal(selector.value, '0');
+  assert.equal(combat.value, '5.00');
+  assert.equal(ui.byId('combat-matrix-return').hidden, false);
+
+  folder.files = currentFiles;
   const updatedB = {...timeout, label: 'Changed file'};
   folder.files[2] = matrixFile('archive/b.json', updatedB);
   await folder.listeners.get('change')();
   assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs/);
   assert.equal(selector.value, '');
   assert.equal(combat.value, '5.00');
+
+  const repaired = matrixFile('archive/b.json', timeout);
+  const files = [currentFiles[0], currentFiles[1], repaired, ...currentFiles.slice(3)];
+  let startRead;
+  let finishRead;
+  const reading = new Promise(resolve => { startRead = resolve; });
+  folder.files = [...files];
+  folder.files[2] = {...repaired, arrayBuffer: () => {
+    startRead();
+    return new Promise(resolve => { finishRead = resolve; });
+  }};
+  const slow = folder.listeners.get('change')();
+  await reading;
+
+  folder.files = files;
+  await folder.listeners.get('change')();
+  finishRead(await repaired.arrayBuffer());
+  await slow;
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.doesNotMatch(ui.byId('matrix-status').contents, /new recorded/);
+  assert.equal(selector.value, '0');
+  assert.equal(combat.value, '5.00');
+  assert.equal(ui.byId('economy-position').value, '42.00');
+  const repairedCutoff = rows.children[0].children.at(-2).children[0];
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  assert.equal(repairedCutoff.focused, true);
+
+  let markReading;
+  let resumeRead;
+  const rechecking = new Promise(resolve => { markReading = resolve; });
+  folder.files = [...files];
+  folder.files[2] = {...repaired, arrayBuffer: () => {
+    markReading();
+    return new Promise(resolve => { resumeRead = resolve; });
+  }};
+  const recheck = folder.listeners.get('change')();
+  await rechecking;
+  folder.files = [matrixFile('missing-manifest.json', {})];
+  await folder.listeners.get('change')();
+  resumeRead(await repaired.arrayBuffer());
+  await recheck;
+  assert.match(ui.byId('matrix-status').contents, /contains summary.json.*previous batch/);
+  assert.equal(selector.value, '0');
+  assert.equal(combat.value, '5.00');
+
+  folder.files = [files[0], files[1], matrixFile('archive/b.json', updatedB), ...files.slice(3)];
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs/);
+  await selector.listeners.get('change')();
+  folder.files = files;
+  await folder.listeners.get('change')();
+  assert.equal(selector.value, '');
+  assert.match(ui.byId('matrix-status').contents, /recorded pairs available/);
 });
 
 test('earlier attempts stay ordered and keep their own cutoff after repeated resumes', async () => {
@@ -878,7 +980,10 @@ test('batch results expose partial and unavailable pairs without loading their l
     requestedCheckpointTicks: 250,
     pairs: [
       {map: 'warwind.oramap', seed: 42, status: 'incomplete', commonFollowUpMs: 1800,
-        runs: [{interval: 2, firstAttackMs: 2000}, {interval: 4, firstAttackMs: 4000}]},
+        runs: [{interval: 2, firstAttackMs: 2000, observation: {stopReason: {toString: null, valueOf: null}}},
+          {interval: 4, firstAttackMs: 4000, observation: {
+            stopReason: 'wall_timeout', observedThroughTick: 250, exact: false,
+          }}]},
       {map: 'blitz.oramap', seed: 42, status: 'failed', error: 'Map unavailable'},
       {map: 'blitz.oramap', seed: 43, status: 'completed', commonFollowUpMs: null},
       {map: 'ore-gardens.oramap', seed: 44, status: 'pending'},
@@ -889,14 +994,77 @@ test('batch results expose partial and unavailable pairs without loading their l
   assert.equal(ui.byId('matrix-picker').hidden, true);
   assert.match(ui.byId('matrix-context').contents, /Checkpoint request 250 ticks/);
   assert.match(rows.children[0].contents, /Incomplete[\s\S]*2 ticks · 2\.00 s[\s\S]*1\.80 s \(provisional\)/);
+  assert.match(rows.children[0].children[4].contents, /—\n4 ticks.*checkpoint 250/);
   assert.match(rows.children[1].contents, /Failed\nMap unavailable/);
   assert.match(rows.children[2].contents, /Missing logs/);
   assert.match(rows.children[3].contents, /Pending/);
   assert.equal(rows.children[0].children.at(-1).contents, '—');
   assert.match(ui.byId('status').contents, /Simulated example data/);
 
-  folder.files = [matrixFile('summary.json', {version: 2})];
+  const pending = {map: 'blitz.oramap', seed: 42, status: 'pending'};
+  for (const [summary, error] of [
+    [{version: 2}, /Expected a version 1 matrix summary/],
+    [{version: 1, pairs: []}, /no map and seed pairs/],
+    [{version: 1, pairs: [pending, pending]}, /repeats map blitz.oramap and seed 42/],
+    [{version: 1, pairs: [{...pending, seed: 2 ** 31}]}, /invalid map filename or seed/],
+  ]) {
+    folder.files = [matrixFile('summary.json', summary)];
+    await folder.listeners.get('change')();
+    assert.equal(ui.byId('matrix-overview').hidden, false);
+    assert.equal(rows.children.length, 4);
+    assert.match(ui.byId('matrix-status').contents, error);
+    assert.match(ui.byId('matrix-status').contents, /previous batch/);
+  }
+});
+
+test('an unreadable older manifest leaves a newer batch in place', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const manifest = matrixFile('summary.json', {
+    version: 1,
+    pairs: [{map: 'warwind.oramap', seed: 42, status: 'running'}],
+  });
+  let fail;
+  folder.files = [{...manifest, text: () => new Promise((_, reject) => { fail = reject; })}];
+  const older = folder.listeners.get('change')();
+
+  folder.files = [manifest];
   await folder.listeners.get('change')();
-  assert.equal(ui.byId('matrix-overview').hidden, true);
-  assert.equal(rows.children.length, 0);
+  fail(new Error('The old file handle disappeared.'));
+  await older;
+
+  assert.equal(ui.byId('matrix-overview').hidden, false);
+  assert.match(ui.byId('matrix-rows').contents, /warwind/);
+  assert.match(ui.byId('matrix-status').contents, /no recorded pairs with both logs/);
+});
+
+test('the batch picker labels a production cutoff when neither first attack was observed', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  a.events = a.events.filter(event => event.type !== 'attack_order' && event.type !== 'enemy_contact');
+  delete a.combatTimeline;
+  delete a.squadTimeline;
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const files = [a, b].map((run, index) => {
+    const log = index === 0 ? 'a.json' : 'b.json';
+    return {log, interval: run.setup.botTickInterval, observation: run.observation,
+      firstAttackTick: null, firstAttackMs: null};
+  });
+  folder.files = [
+    matrixFile('summary.json', {version: 1, pairs: [{map: 'blitz.oramap', seed: 42, status: 'completed',
+      commonFollowUpMs: null, commonProductionMs: 100000, runs: files}]}),
+    matrixFile('a.json', a),
+    matrixFile('b.json', b),
+  ];
+  await folder.listeners.get('change')();
+
+  assert.match(ui.byId('matrix-pair').contents, /100\.00 s shared production cutoff/);
+  const row = ui.byId('matrix-rows').children[0];
+  assert.equal(row.children.at(-2).contents, 'Unavailable');
+  await row.children.at(-1).children[0].listeners.get('click')();
+  assert.match(ui.byId('matrix-status').contents, /Loaded a.json and b.json/);
+  assert.equal(ui.byId('combat-content').hidden, true);
+  assert.equal(ui.byId('economy-position').value, '100.00');
 });

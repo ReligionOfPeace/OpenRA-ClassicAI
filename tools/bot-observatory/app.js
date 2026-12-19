@@ -64,6 +64,7 @@ const stopReasons = {
 };
 
 const plannedStops = new Set(['match_ended', 'milestones_complete', 'tick_limit', 'objectives_resolved']);
+const sha256Pattern = /^[a-f0-9]{64}$/;
 
 const samples = [
   sampleRun('Run A', 2, [625, 1100, 1800, 2100]),
@@ -190,9 +191,11 @@ const runs = [...samples];
 let usingExample = [true, true];
 const loadVersions = [0, 0];
 const loadErrors = ['', ''];
+let matrixImportVersion = 0;
 let matrixVersion = 0;
 let matrixPairs = [];
 let activeMatrixPair = null;
+let pendingMatrixRestore = null;
 let matrixCutoffOrigin = null;
 let incompletePair = false;
 
@@ -353,6 +356,7 @@ const matrixStates = new Map([
 function setActiveMatrixPair(pair) {
   activeMatrixPair?.button.removeAttribute('aria-current');
   activeMatrixPair = pair;
+  pendingMatrixRestore = null;
   matrixCutoffOrigin = null;
   activeMatrixPair?.button.setAttribute('aria-current', 'true');
   for (const button of matrixReturnButtons) button.hidden = !pair;
@@ -361,7 +365,8 @@ function setActiveMatrixPair(pair) {
 for (const button of matrixReturnButtons) {
   button.addEventListener('click', () => {
     matrixOverview.open = true;
-    (matrixCutoffOrigin ?? activeMatrixPair?.button)?.focus();
+    const pair = activeMatrixPair;
+    (pair?.cutoffs[matrixCutoffOrigin] ?? pair?.button)?.focus();
   });
 }
 
@@ -385,7 +390,7 @@ function renderBatchRow(entry, map, available, attempt) {
   if (orders[1]) cell(orderCell, 'small', orders[1]);
   const endpoints = Array.isArray(entry.runs) && entry.runs.length === 2 ? entry.runs.map(run => {
     const observation = run?.observation;
-    if (!observation || !Object.hasOwn(stopReasons, observation.stopReason) ||
+    if (typeof observation?.stopReason !== 'string' || !Object.hasOwn(stopReasons, observation.stopReason) ||
         !Number.isSafeInteger(observation.observedThroughTick) || observation.observedThroughTick < 0 ||
         typeof observation.exact !== 'boolean' || !Number.isSafeInteger(run.interval) || run.interval <= 0)
       return '—';
@@ -416,8 +421,11 @@ function addMatrixPair(entry, map, attempt, files, controls) {
 
   const incomplete = entry.status === 'incomplete';
   if ((!incomplete && entry.status !== 'completed') || !available) return;
-  const cutoff = matrixTime(entry.commonFollowUpMs);
-  const coverage = cutoff ? cutoff + (incomplete ? ' provisional cutoff' : ' shared cutoff') : 'No shared cutoff';
+  const combat = matrixTime(entry.commonFollowUpMs);
+  const cutoff = combat || matrixTime(entry.commonProductionMs);
+  const scope = incomplete ? 'provisional' : 'shared';
+  const kind = combat ? '' : ' production';
+  const coverage = cutoff ? cutoff + ' ' + scope + kind + ' cutoff' : 'No shared cutoff';
   const attemptLabel = [map + ' · seed ' + entry.seed, attempt].filter(Boolean).join(' · ');
   const label = [attemptLabel, incomplete ? 'Incomplete' : '', coverage].filter(Boolean).join(' · ');
   const value = String(matrixPairs.length);
@@ -426,7 +434,7 @@ function addMatrixPair(entry, map, attempt, files, controls) {
   button.type = 'button';
   button.className = 'matrix-open-pair';
   button.setAttribute('aria-label', 'Open pair · ' + label);
-  const pair = {entry, files: pairFiles, controls, map, attempt, button, value};
+  const pair = {entry, files: pairFiles, controls, map, attempt, button, value, cutoffs: {}};
   matrixPairs.push(pair);
   function open() {
     if (matrixPairs[Number(value)] !== pair) return;
@@ -445,10 +453,11 @@ function addMatrixPair(entry, map, attempt, files, controls) {
     const cutoffButton = cell(parent, 'button', caption);
     cutoffButton.type = 'button';
     cutoffButton.className = 'matrix-cutoff';
+    pair.cutoffs[kind] = cutoffButton;
     cutoffButton.setAttribute('aria-label', 'Open ' + kind + ' cutoff · ' + attemptLabel + ' · ' + caption);
     cutoffButton.addEventListener('click', async () => {
       if (!await open() || activeMatrixPair !== pair || matrixPair.value !== value || !jump()) return;
-      matrixCutoffOrigin = cutoffButton;
+      matrixCutoffOrigin = kind;
       const heading = document.querySelector('#' + headingId);
       heading.tabIndex = -1;
       heading.focus();
@@ -460,22 +469,19 @@ function addMatrixPair(entry, map, attempt, files, controls) {
     addCutoffAction(row.productionCell, 'production', economyViewer.jumpToSharedCutoff, 'economy-title');
 }
 
+function matrixPairIdentity({entry, map}) {
+  const hashes = entry.runs.map(run => run.sha256);
+  return hashes.every(hash => typeof hash === 'string' && sha256Pattern.test(hash))
+    ? JSON.stringify([map, entry.seed, entry.status, ...hashes]) : null;
+}
+
 matrixFolder.addEventListener('click', () => {
   // Let the same directory be selected again after its manifest updates.
   matrixFolder.value = '';
 });
 
 matrixFolder.addEventListener('change', async () => {
-  const version = ++matrixVersion;
-  const previous = activeMatrixPair?.checksumsVerified ? activeMatrixPair : null;
-  const previousVersions = [...loadVersions];
-  setActiveMatrixPair(null);
-  matrixPairs = [];
-  matrixPicker.hidden = true;
-  matrixOverview.hidden = true;
-  matrixRows.replaceChildren();
-  matrixContext.textContent = '';
-  matrixStatus.textContent = '';
+  const version = ++matrixImportVersion;
   const files = new Map([...matrixFolder.files].map(file => [
     file.webkitRelativePath.slice(file.webkitRelativePath.indexOf('/') + 1), file,
   ]));
@@ -487,6 +493,18 @@ matrixFolder.addEventListener('change', async () => {
     const summary = JSON.parse(await manifest.text());
     if (summary?.version !== 1 || !Array.isArray(summary.pairs))
       throw new Error('Expected a version 1 matrix summary.');
+    if (!summary.pairs.length)
+      throw new Error('The matrix summary has no map and seed pairs.');
+    const pairKeys = new Set();
+    for (const pair of summary.pairs) {
+      if (typeof pair?.map !== 'string' || !/^[a-z0-9-]+\.oramap$/.test(pair.map) ||
+          !Number.isInteger(pair.seed) || pair.seed < -(2 ** 31) || pair.seed >= 2 ** 31)
+        throw new Error('The matrix summary has an invalid map filename or seed.');
+      const key = pair.map + '/' + pair.seed;
+      if (pairKeys.has(key))
+        throw new Error('The matrix summary repeats map ' + pair.map + ' and seed ' + pair.seed + '.');
+      pairKeys.add(key);
+    }
     if (summary.stopAtObjectives !== undefined && typeof summary.stopAtObjectives !== 'boolean')
       throw new Error('Invalid objective-stopping setting in the matrix summary.');
     const difficulty = summary.difficulty === undefined ? 'classic-normal' : summary.difficulty;
@@ -508,12 +526,18 @@ matrixFolder.addEventListener('change', async () => {
       throw new Error('The matrix summary has an invalid simulation tick limit.');
     const controls = {bot, difficulty, stopAtObjectives: summary.stopAtObjectives ?? false,
       intervals, opponent, isolatedBotRandom, maxTicks};
-    if (version !== matrixVersion) return;
+    if (version !== matrixImportVersion) return;
 
+    const restore = activeMatrixPair?.checksumsVerified && matrixPair.value === activeMatrixPair.value
+      ? {identity: matrixPairIdentity(activeMatrixPair), origin: matrixCutoffOrigin,
+        available: new Set(matrixPairs.map(matrixPairIdentity))} : pendingMatrixRestore;
+    ++matrixVersion;
+    setActiveMatrixPair(null);
+    matrixPairs = [];
+    matrixRows.replaceChildren();
     matrixPair.replaceChildren();
     cell(matrixPair, 'option', 'Choose a pair').value = '';
     for (const entry of summary.pairs) {
-      if (typeof entry?.map !== 'string' || !Number.isSafeInteger(entry.seed)) continue;
       const map = entry.map.replace(/\.oramap$/, '');
       const hasLogs = attempt => attempt?.status === 'incomplete' && Array.isArray(attempt.runs);
       const source = hasLogs(entry.sourceAttempt);
@@ -555,17 +579,27 @@ matrixFolder.addEventListener('change', async () => {
       ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
       : 'This folder has no recorded pairs with both logs.';
 
-    if (previous && previousVersions.every((value, index) => value === loadVersions[index])) {
-      const matches = matrixPairs.filter(({entry, map}) => map === previous.map &&
-        entry.seed === previous.entry.seed && entry.status === previous.entry.status &&
-        entry.runs.every((run, index) => run.sha256 === previous.entry.runs[index].sha256));
+    if (restore?.identity) {
+      pendingMatrixRestore = restore;
+      const identities = matrixPairs.map(matrixPairIdentity);
+      const matches = matrixPairs.filter((_, index) => identities[index] === restore.identity);
       if (matches.length === 1) {
         matrixPair.value = matches[0].value;
-        await loadMatrixPair(true);
+        if (await loadMatrixPair(true) && activeMatrixPair === matches[0]) {
+          matrixCutoffOrigin = restore.origin;
+          const added = new Set(identities.filter(identity => identity && !restore.available.has(identity))).size;
+          if (added && matrixStatus.textContent === matches[0].statusMessage)
+            matrixStatus.textContent += ' ' + added + ' new recorded ' + (added === 1 ? 'pair' : 'pairs') + ' available.';
+        }
+      } else {
+        matrixStatus.textContent += ' The previous comparison is still shown.';
       }
     }
   } catch (failure) {
-    if (version === matrixVersion) matrixStatus.textContent = failure.message;
+    if (version === matrixImportVersion) {
+      matrixStatus.textContent = failure.message +
+        (matrixRows.children.length ? ' The previous batch is still available.' : '');
+    }
   }
 });
 
@@ -638,7 +672,7 @@ function checkMatrixOutcome(entry, loaded, controls) {
 async function readMatrixRun(file, record) {
   if (record.sha256 === undefined)
     return {run: validateRun(JSON.parse(await file.text())), checksumVerified: false};
-  if (typeof record.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(record.sha256))
+  if (typeof record.sha256 !== 'string' || !sha256Pattern.test(record.sha256))
     throw new Error('Invalid SHA-256 checksum for ' + file.name + '.');
   if (!globalThis.crypto?.subtle)
     return {run: validateRun(JSON.parse(await file.text())), checksumVerified: false};
@@ -652,6 +686,7 @@ async function readMatrixRun(file, record) {
 }
 
 async function loadMatrixPair(preserveView = false) {
+  if (!preserveView) pendingMatrixRestore = null;
   if (!matrixPair.value) {
     setActiveMatrixPair(null);
     for (const index of loadVersions.keys()) ++loadVersions[index];
@@ -663,7 +698,9 @@ async function loadMatrixPair(preserveView = false) {
   const {entry, files, controls, attempt} = pair;
   const versions = loadVersions.map((_, index) => ++loadVersions[index]);
   const version = matrixVersion;
+  const statusBeforeRead = matrixStatus.textContent;
   const isCurrent = () => version === matrixVersion && versions.every((value, index) => value === loadVersions[index]);
+  const canReport = () => !preserveView || matrixStatus.textContent === statusBeforeRead;
 
   try {
     const results = await Promise.all(files.map((file, index) => readMatrixRun(file, entry.runs[index])));
@@ -690,13 +727,14 @@ async function loadMatrixPair(preserveView = false) {
       (pair.checksumsVerified ? ' Log checksums verified.' :
         entry.runs.some(record => record.sha256) && !globalThis.crypto?.subtle
           ? ' Checksum verification unavailable in this browser.' : '');
-    matrixStatus.textContent = pair.statusMessage;
+    if (canReport()) matrixStatus.textContent = pair.statusMessage;
     if (!preserveView || !pair.checksumsVerified) render();
     return true;
   } catch (failure) {
     if (isCurrent()) {
       matrixPair.value = activeMatrixPair?.value ?? '';
-      matrixStatus.textContent = 'Could not load the pair. ' + failure.message + ' The previous comparison is still shown.';
+      if (canReport())
+        matrixStatus.textContent = 'Could not load the pair. ' + failure.message + ' The previous comparison is still shown.';
     }
   }
 }
