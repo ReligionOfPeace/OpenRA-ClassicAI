@@ -964,7 +964,10 @@ test('batch results expose partial and unavailable pairs without loading their l
     requestedCheckpointTicks: 250,
     pairs: [
       {map: 'warwind.oramap', seed: 42, status: 'incomplete', commonFollowUpMs: 1800,
-        runs: [{interval: 2, firstAttackMs: 2000}, {interval: 4, firstAttackMs: 4000}]},
+        runs: [{interval: 2, firstAttackMs: 2000, observation: {stopReason: {toString: null, valueOf: null}}},
+          {interval: 4, firstAttackMs: 4000, observation: {
+            stopReason: 'wall_timeout', observedThroughTick: 250, exact: false,
+          }}]},
       {map: 'blitz.oramap', seed: 42, status: 'failed', error: 'Map unavailable'},
       {map: 'blitz.oramap', seed: 43, status: 'completed', commonFollowUpMs: null},
       {map: 'ore-gardens.oramap', seed: 44, status: 'pending'},
@@ -975,6 +978,7 @@ test('batch results expose partial and unavailable pairs without loading their l
   assert.equal(ui.byId('matrix-picker').hidden, true);
   assert.match(ui.byId('matrix-context').contents, /Checkpoint request 250 ticks/);
   assert.match(rows.children[0].contents, /Incomplete[\s\S]*2 ticks · 2\.00 s[\s\S]*1\.80 s \(provisional\)/);
+  assert.match(rows.children[0].children[4].contents, /—\n4 ticks.*checkpoint 250/);
   assert.match(rows.children[1].contents, /Failed\nMap unavailable/);
   assert.match(rows.children[2].contents, /Missing logs/);
   assert.match(rows.children[3].contents, /Pending/);

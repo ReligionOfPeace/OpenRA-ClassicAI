@@ -390,7 +390,7 @@ function renderBatchRow(entry, map, available, attempt) {
   if (orders[1]) cell(orderCell, 'small', orders[1]);
   const endpoints = Array.isArray(entry.runs) && entry.runs.length === 2 ? entry.runs.map(run => {
     const observation = run?.observation;
-    if (!observation || !Object.hasOwn(stopReasons, observation.stopReason) ||
+    if (typeof observation?.stopReason !== 'string' || !Object.hasOwn(stopReasons, observation.stopReason) ||
         !Number.isSafeInteger(observation.observedThroughTick) || observation.observedThroughTick < 0 ||
         typeof observation.exact !== 'boolean' || !Number.isSafeInteger(run.interval) || run.interval <= 0)
       return '—';
