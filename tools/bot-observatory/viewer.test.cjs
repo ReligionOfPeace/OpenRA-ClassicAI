@@ -944,6 +944,7 @@ test('a later folder warning survives an in-flight cutoff load', async () => {
   await folder.listeners.get('change')();
   const button = ui.byId('matrix-rows').children[0].children.at(-2).children[0];
   const opening = button.listeners.get('click')();
+  assert.equal(ui.byId('matrix-status').contents, 'Loading recorded pair…');
   folder.files = [matrixFile('wrong-folder.json', {})];
   await folder.listeners.get('change')();
   finishRead(await second.text());

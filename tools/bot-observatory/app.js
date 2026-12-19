@@ -737,9 +737,10 @@ async function loadMatrixPair(preserveView = false) {
   const {entry, files, controls, attempt} = pair;
   const versions = loadVersions.map((_, index) => ++loadVersions[index]);
   const version = matrixVersion;
-  const statusBeforeRead = matrixStatus.textContent;
+  const loadingMessage = 'Loading recorded pair…';
+  matrixStatus.textContent = loadingMessage;
   const isCurrent = () => version === matrixVersion && versions.every((value, index) => value === loadVersions[index]);
-  const canReport = () => matrixStatus.textContent === statusBeforeRead;
+  const canReport = () => matrixStatus.textContent === loadingMessage;
 
   try {
     const results = await Promise.all(files.map((file, index) => readMatrixRun(file, entry.runs[index])));
