@@ -19,6 +19,10 @@ p { color: #b5c7be; }
 #matrix-overview summary { width: fit-content; cursor: pointer; color: #b9ead0; }
 .matrix-table { margin-top: .6rem; overflow-x: auto; }
 .matrix-table td, .matrix-table th { padding: .55rem .75rem; vertical-align: top; }
+.matrix-open-pair {
+  display: block; margin-top: .35rem; padding: .22rem .5rem; font-size: .83rem;
+}
+.matrix-open-pair[aria-current="true"] { background: #263d33; color: #b9ead0; }
 input, button { max-width: 100%; font: inherit; }
 button { background: #b9ead0; color: #102319; border: 0; border-radius: .35rem; padding: .55rem .8rem; cursor: pointer; }
 #error { color: #ffb8ac; }

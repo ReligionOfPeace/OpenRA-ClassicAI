@@ -189,6 +189,7 @@ const loadVersions = [0, 0];
 const loadErrors = ['', ''];
 let matrixVersion = 0;
 let matrixPairs = [];
+let activeMatrixPair = null;
 let incompletePair = false;
 
 function renderTracks() {
@@ -308,6 +309,7 @@ inputs.forEach((input, index) => {
     if (!file) return;
     if (matrixPair.value) matrixStatus.textContent = '';
     matrixPair.value = '';
+    setActiveMatrixPair(null);
     const version = ++loadVersions[index];
     try {
       const run = validateRun(JSON.parse(await file.text()));
@@ -339,6 +341,12 @@ const matrixStates = new Map([
   ['running', 'Recording'],
   ['pending', 'Pending'],
 ]);
+
+function setActiveMatrixPair(pair) {
+  activeMatrixPair?.button.removeAttribute('aria-current');
+  activeMatrixPair = pair;
+  activeMatrixPair?.button.setAttribute('aria-current', 'true');
+}
 
 function renderBatchRow(entry, map, available, attempt) {
   const row = document.createElement('tr');
@@ -381,12 +389,13 @@ function renderBatchRow(entry, map, available, attempt) {
   cell(row, 'td', productionCutoff
     ? productionCutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
     : productionMs === null ? 'Unavailable' : '—');
+  return statusCell;
 }
 
 function addMatrixPair(entry, map, attempt, files, controls) {
   const pairFiles = Array.isArray(entry.runs) ? entry.runs.map(run => files.get(run?.log)) : [];
   const available = pairFiles.length === 2 && pairFiles.every(Boolean);
-  renderBatchRow(entry, map, available, attempt);
+  const statusCell = renderBatchRow(entry, map, available, attempt);
 
   const incomplete = entry.status === 'incomplete';
   if ((!incomplete && entry.status !== 'completed') || !available) return;
@@ -394,8 +403,19 @@ function addMatrixPair(entry, map, attempt, files, controls) {
   const coverage = cutoff ? cutoff + (incomplete ? ' provisional cutoff' : ' shared cutoff') : 'No shared cutoff';
   const label = [map + ' · seed ' + entry.seed, attempt, incomplete ? 'Incomplete' : '', coverage]
     .filter(Boolean).join(' · ');
-  cell(matrixPair, 'option', label).value = String(matrixPairs.length);
-  matrixPairs.push({entry, files: pairFiles, controls, attempt});
+  const value = String(matrixPairs.length);
+  cell(matrixPair, 'option', label).value = value;
+  const button = cell(statusCell, 'button', 'Open pair');
+  button.type = 'button';
+  button.className = 'matrix-open-pair';
+  button.setAttribute('aria-label', 'Open pair · ' + label);
+  const pair = {entry, files: pairFiles, controls, attempt, button, value};
+  matrixPairs.push(pair);
+  button.addEventListener('click', () => {
+    if (matrixPairs[Number(value)] !== pair) return;
+    matrixPair.value = value;
+    return loadMatrixPair();
+  });
 }
 
 matrixFolder.addEventListener('click', () => {
@@ -405,6 +425,7 @@ matrixFolder.addEventListener('click', () => {
 
 matrixFolder.addEventListener('change', async () => {
   const version = ++matrixVersion;
+  setActiveMatrixPair(null);
   matrixPairs = [];
   matrixPicker.hidden = true;
   matrixOverview.hidden = true;
@@ -526,8 +547,9 @@ async function readMatrixRun(file, record) {
   return {run: validateRun(JSON.parse(new TextDecoder().decode(bytes))), checksumVerified: true};
 }
 
-matrixPair.addEventListener('change', async () => {
+async function loadMatrixPair() {
   if (!matrixPair.value) {
+    setActiveMatrixPair(null);
     for (const index of loadVersions.keys()) ++loadVersions[index];
     matrixStatus.textContent = '';
     return;
@@ -561,6 +583,7 @@ matrixPair.addEventListener('change', async () => {
       loadErrors[index] = '';
     }
     usingExample = [false, false];
+    setActiveMatrixPair(pair);
     incompletePair = entry.status === 'incomplete';
     const retryStatus = typeof entry.retryError === 'string' ? 'Retry failed. Showing the first attempt. ' : '';
     matrixStatus.textContent = (attempt ? attempt + '. ' : '') + (incompletePair ? 'Incomplete pair. ' : '') + retryStatus +
@@ -571,15 +594,17 @@ matrixPair.addEventListener('change', async () => {
     render();
   } catch (failure) {
     if (isCurrent()) {
-      matrixPair.value = '';
+      matrixPair.value = activeMatrixPair?.value ?? '';
       matrixStatus.textContent = 'Could not load the pair. ' + failure.message + ' The previous comparison is still shown.';
     }
   }
-});
+}
+matrixPair.addEventListener('change', loadMatrixPair);
 
 document.querySelector('#reset').addEventListener('click', () => {
   if (matrixPair.value) matrixStatus.textContent = '';
   matrixPair.value = '';
+  setActiveMatrixPair(null);
   inputs.forEach((input, index) => {
     ++loadVersions[index];
     input.value = '';

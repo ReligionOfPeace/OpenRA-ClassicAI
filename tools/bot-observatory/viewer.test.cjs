@@ -19,7 +19,10 @@ class Element {
   prepend(...nodes) { this.children.unshift(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
   querySelectorAll() { return []; }
-  setAttribute() {}
+  attributes = new Map();
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name) { this.attributes.delete(name); }
   getBoundingClientRect() { return { width: 0, height: 0 }; }
   getContext() { return null; }
   addEventListener(event, listener) { this.listeners.set(event, listener); }
@@ -485,8 +488,13 @@ test('the first attempt is selectable during a retry and opens beside the final 
   await folder.listeners.get('change')();
   assert.equal(selector.children.length, 2);
   assert.match(selector.contents, /First attempt · Incomplete · 28\.00 s provisional cutoff/);
-  selector.value = '0';
-  await selector.listeners.get('change')();
+  const firstButton = ui.byId('matrix-rows').children[0].children[2].children.at(-1);
+  assert.equal(firstButton.contents, 'Open pair');
+  assert.match(firstButton.getAttribute('aria-label'), /First attempt/);
+  assert.equal(ui.byId('matrix-rows').children[1].children[2].children.length, 0);
+  await firstButton.listeners.get('click')();
+  assert.equal(selector.value, '0');
+  assert.equal(firstButton.getAttribute('aria-current'), 'true');
   assert.match(ui.byId('matrix-status').contents, /First attempt.*Incomplete pair/);
 
   entry.status = 'completed';
@@ -495,8 +503,14 @@ test('the first attempt is selectable during a retry and opens beside the final 
   folder.files.push(matrixFile('retry/a.json', a), matrixFile('retry/b.json', b));
   await folder.listeners.get('change')();
   assert.equal(selector.children.length, 3);
+  const rows = ui.byId('matrix-rows');
+  const archived = rows.children[0].children[2].children.at(-1);
+  const retry = rows.children[1].children[2].children.at(-1);
+  await archived.listeners.get('click')();
   selector.value = '1';
   await selector.listeners.get('change')();
+  assert.equal(retry.getAttribute('aria-current'), 'true');
+  assert.equal(archived.getAttribute('aria-current'), null);
   assert.match(ui.byId('matrix-status').contents, /Retry.*Loaded/);
   assert.equal(ui.byId('combat-shared-window').contents, 'Jump to shared cutoff');
 
@@ -633,8 +647,9 @@ test('matrix checksums use the original bytes and reject changed logs', async ()
 
   folder.files[2].arrayBuffer = async () => new TextEncoder().encode(JSON.stringify(b) + ' ').buffer;
   await folder.listeners.get('change')();
-  selector.value = '0';
-  await selector.listeners.get('change')();
+  const openPair = ui.byId('matrix-rows').children[0].children[2].children.at(-1);
+  await openPair.listeners.get('click')();
+  assert.equal(openPair.getAttribute('aria-current'), null);
   assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs for b.json/);
   assert.match(ui.byId('comparison').contents, /Verified Run B/);
 

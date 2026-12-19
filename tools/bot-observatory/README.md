@@ -210,7 +210,9 @@ folder. The `viewer` subfolder contains only the comparison summary and
 match logs. Its `summary.json` updates after every pair and records the build
 hashes, run endpoints, first attack times, shared cutoff, and log locations.
 In the browser viewer, choose the `viewer` subfolder and select a recorded pair
-to open both logs together. Expand **Batch results** to inspect first attack
+to open both logs together. Expand **Batch results** and use **Open pair**
+to load an available attempt directly from its row. The row button marks
+the attempt currently loaded. The table shows first attack
 times, each run's endpoint, shared combat and production cutoffs, and the
 status of pairs that are still recording or could not be loaded. Combat
 coverage is measured after each first attack order. Production coverage
