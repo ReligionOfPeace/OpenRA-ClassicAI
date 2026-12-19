@@ -290,7 +290,9 @@ python3 tools/bot-observatory/run-pair.py --verify-matrix ./observatory-runs/mat
 The command exits successfully when every pair is complete and verifies.
 A completed pair with no shared cutoff still passes verification. For a
 partial batch, the command reports each pair it can verify and exits with
-status 1. CSV uses integer milliseconds and leaves unobserved values blank.
+status 1. Add `--pair MAP.oramap SEED` to limit the verification and either
+CSV report to the selected pairs. Repeat the option to select multiple pairs.
+CSV uses integer milliseconds and leaves unobserved values blank.
 
 To check that a change in checkpoint frequency leaves final logs identical,
 compare two complete exports from the same build with the same maps, seeds,

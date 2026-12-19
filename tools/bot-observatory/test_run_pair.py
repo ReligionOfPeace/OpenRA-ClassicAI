@@ -563,6 +563,21 @@ class MatrixVerificationTests(unittest.TestCase):
             self.assertEqual(result.exception.code, 1)
             self.assertIn("Matrix settings differ: bot", errors.getvalue())
 
+    def test_verifies_and_exports_only_requested_pairs(self):
+        self.summary["pairs"].append({"map": "blitz.oramap", "seed": 7, "status": "running"})
+        code, output, errors = self.verify("--pair", "warwind.oramap", "42", "--production-csv")
+        self.assertEqual((code, errors), (0, ""))
+        rows = list(csv.DictReader(io.StringIO(output)))
+        self.assertEqual([(row["map"], row["seed"]) for row in rows], [("warwind.oramap", "42")] * 2)
+
+        code, output, errors = self.verify("--pair", "blitz.oramap", "7")
+        self.assertEqual((code, errors), (1, ""))
+        self.assertEqual(output.strip(), "blitz.oramap seed 7: running (no pair)")
+
+        code, output, errors = self.verify("--pair", "ore-gardens.oramap", "43")
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("Missing requested pairs: ore-gardens.oramap seed 43", errors)
+
     def test_compares_selected_pairs_in_different_or_unfinished_matrices(self):
         self.assertEqual(self.verify()[0], 0)
         with TemporaryDirectory() as directory:

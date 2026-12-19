@@ -594,6 +594,26 @@ def matrix_pair_key(pair):
     return map_name, seed
 
 
+def parse_matrix_pair_args(parser, argv):
+    parser.add_argument("--pair", action="append", nargs=2, metavar=("MAP.oramap", "SEED"),
+                        help="Limit the check to a map and seed. Repeat to select multiple pairs.")
+    args = parser.parse_args(argv)
+    if not args.pair:
+        return args, None
+
+    try:
+        selected = {matrix_pair_key({"map": name, "seed": int(seed)}) for name, seed in args.pair}
+    except ValueError as error:
+        parser.error(f"Invalid --pair selection: {error}")
+    if len(selected) != len(args.pair):
+        parser.error("Each --pair selection must be unique.")
+    return args, selected
+
+
+def missing_matrix_pairs(selected, found):
+    return ", ".join(f"{name} seed {seed}" for name, seed in sorted(selected - found))
+
+
 def format_cutoff(cutoff, provisional=False):
     if cutoff is None:
         return "no shared cutoff"
@@ -608,7 +628,7 @@ def verify_matrix(argv):
     output.add_argument("--csv", action="store_true", help="Write one CSV row per pair to standard output")
     output.add_argument("--production-csv", action="store_true",
                         help="Write verified production totals for each recorded run and archived attempt")
-    args = parser.parse_args(argv)
+    args, selected = parse_matrix_pair_args(parser, argv)
     viewer = args.verify_matrix.resolve()
     try:
         summary = read_matrix_summary(viewer)
@@ -634,6 +654,8 @@ def verify_matrix(argv):
         identity = (None, None)
         try:
             identity = matrix_pair_key(pair)
+            if selected is not None and identity not in selected:
+                continue
             map_name, seed = identity
             label = f"{map_name} seed {seed}"
             status = pair["status"]
@@ -673,6 +695,9 @@ def verify_matrix(argv):
             print(f"{label}: {status} ({detail})")
             for attempt, archive in archives:
                 print(f"  {attempt}: verified, {format_cutoff(archive.cutoff, provisional=True)}")
+    if selected is not None and (missing := missing_matrix_pairs(selected, seen)):
+        print(f"Missing requested pairs: {missing}.", file=sys.stderr)
+        all_complete = False
     return 0 if all_complete else 1
 
 
@@ -691,27 +716,15 @@ def complete_matrix_pairs(viewer, summary, selected=None):
         except MATRIX_DATA_ERRORS as error:
             raise ValueError(f"{name}: {error}") from error
         pairs[key] = pair
-    if selected is not None and selected - pairs.keys():
-        missing = sorted(selected - pairs.keys())
-        names = ", ".join(f"{name} seed {seed}" for name, seed in missing)
-        raise ValueError(f"{viewer}: Missing requested pairs: {names}.")
+    if selected is not None and (missing := missing_matrix_pairs(selected, pairs.keys())):
+        raise ValueError(f"{viewer}: Missing requested pairs: {missing}.")
     return pairs
 
 
 def compare_matrices(argv):
     parser = argparse.ArgumentParser(description="Check whether recorded matrix pairs have byte-identical match logs.")
     parser.add_argument("--compare-matrices", type=Path, nargs=2, required=True, metavar=("BASELINE", "CANDIDATE"))
-    parser.add_argument("--pair", action="append", nargs=2, metavar=("MAP.oramap", "SEED"),
-                        help="Compare one completed map and seed in both matrices. Repeat to select multiple pairs.")
-    args = parser.parse_args(argv)
-    selected = None
-    if args.pair:
-        try:
-            selected = {matrix_pair_key({"map": name, "seed": int(seed)}) for name, seed in args.pair}
-        except ValueError as error:
-            parser.error(f"Invalid --pair selection: {error}")
-        if len(selected) != len(args.pair):
-            parser.error("Each --pair selection must be unique.")
+    args, selected = parse_matrix_pair_args(parser, argv)
     folders = [folder.resolve() for folder in args.compare_matrices]
     try:
         baseline, candidate = [read_matrix_summary(folder) for folder in folders]
