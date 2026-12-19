@@ -713,6 +713,24 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   ui.byId('combat-matrix-return').listeners.get('click')();
   assert.equal(repairedCutoff.focused, true);
 
+  let markReading;
+  let resumeRead;
+  const rechecking = new Promise(resolve => { markReading = resolve; });
+  folder.files = [...files];
+  folder.files[2] = {...repaired, arrayBuffer: () => {
+    markReading();
+    return new Promise(resolve => { resumeRead = resolve; });
+  }};
+  const recheck = folder.listeners.get('change')();
+  await rechecking;
+  folder.files = [matrixFile('missing-manifest.json', {})];
+  await folder.listeners.get('change')();
+  resumeRead(await repaired.arrayBuffer());
+  await recheck;
+  assert.match(ui.byId('matrix-status').contents, /contains summary.json.*previous batch/);
+  assert.equal(selector.value, '0');
+  assert.equal(combat.value, '5.00');
+
   folder.files = [files[0], files[1], matrixFile('archive/b.json', updatedB), ...files.slice(3)];
   await folder.listeners.get('change')();
   assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs/);

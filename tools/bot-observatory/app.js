@@ -588,7 +588,7 @@ matrixFolder.addEventListener('change', async () => {
         if (await loadMatrixPair(true) && activeMatrixPair === matches[0]) {
           matrixCutoffOrigin = restore.origin;
           const added = new Set(identities.filter(identity => identity && !restore.available.has(identity))).size;
-          if (added)
+          if (added && matrixStatus.textContent === matches[0].statusMessage)
             matrixStatus.textContent += ' ' + added + ' new recorded ' + (added === 1 ? 'pair' : 'pairs') + ' available.';
         }
       }
@@ -696,7 +696,9 @@ async function loadMatrixPair(preserveView = false) {
   const {entry, files, controls, attempt} = pair;
   const versions = loadVersions.map((_, index) => ++loadVersions[index]);
   const version = matrixVersion;
+  const statusBeforeRead = matrixStatus.textContent;
   const isCurrent = () => version === matrixVersion && versions.every((value, index) => value === loadVersions[index]);
+  const canReport = () => !preserveView || matrixStatus.textContent === statusBeforeRead;
 
   try {
     const results = await Promise.all(files.map((file, index) => readMatrixRun(file, entry.runs[index])));
@@ -723,13 +725,14 @@ async function loadMatrixPair(preserveView = false) {
       (pair.checksumsVerified ? ' Log checksums verified.' :
         entry.runs.some(record => record.sha256) && !globalThis.crypto?.subtle
           ? ' Checksum verification unavailable in this browser.' : '');
-    matrixStatus.textContent = pair.statusMessage;
+    if (canReport()) matrixStatus.textContent = pair.statusMessage;
     if (!preserveView || !pair.checksumsVerified) render();
     return true;
   } catch (failure) {
     if (isCurrent()) {
       matrixPair.value = activeMatrixPair?.value ?? '';
-      matrixStatus.textContent = 'Could not load the pair. ' + failure.message + ' The previous comparison is still shown.';
+      if (canReport())
+        matrixStatus.textContent = 'Could not load the pair. ' + failure.message + ' The previous comparison is still shown.';
     }
   }
 }
