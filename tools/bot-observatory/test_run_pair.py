@@ -460,6 +460,23 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertIn("incomplete (verified, no shared cutoff)", output)
         self.assertIn("pending (no pair)", output)
 
+        for record in self.pair["runs"]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            run["economy"] = {"samples": [], "jobs": []}
+            self.write_log(record, run)
+        self.pair["commonProductionMs"] = 3400
+        source = {**self.pair, "runs": []}
+        for record in self.pair["runs"]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            archive_record = {**record, "log": "source/" + Path(record["log"]).name}
+            self.write_log(archive_record, run)
+            source["runs"].append(archive_record)
+        self.pair["sourceAttempt"] = source
+        code, output, errors = self.verify()
+        self.assertEqual((code, errors), (1, ""))
+        self.assertIn("incomplete (verified, 3.40 s shared production cutoff (provisional))", output)
+        self.assertIn("Source attempt: verified, 3.40 s shared production cutoff (provisional)", output)
+
     def test_natural_ending_verifies_at_its_exact_observation_endpoint(self):
         record = self.pair["runs"][0]
         run = json.loads((self.viewer / record["log"]).read_bytes())

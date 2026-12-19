@@ -241,8 +241,8 @@ new folder or its logs fail verification, the previous comparison stays
 visible. Reopen a folder with that attempt and both valid logs to restore the
 selection.
 
-When a first attack was unobserved, the picker lists the shared
-production cutoff if both logs cover production. A failed pair leaves its
+When a first attack was unobserved, the picker and the offline verifier
+list the shared production cutoff if both logs cover production. A failed pair leaves its
 logs in place, and the remaining pairs still run. Add `--retry-timeout` with a value greater than `--timeout` to
 retry once when a log records a wall-clock timeout. The runner keeps the
 original attempt in the portable viewer folder and records its endpoints
