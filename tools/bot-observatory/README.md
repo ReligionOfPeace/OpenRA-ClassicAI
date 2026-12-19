@@ -236,7 +236,8 @@ the current batch stays available. When the new manifest contains the
 selected attempt with the same verified log hashes, both clocks keep their
 positions and the new results become available. **Back to Batch results**
 still returns to the cutoff that opened the comparison when that control is
-available.
+available. If rereading the logs fails, the comparison stays visible with a
+verification error. Reopen the repaired folder to restore the selection.
 
 A completed pair may still have a null cutoff if either first attack was
 unobserved. A failed pair leaves its logs in place, and the remaining pairs

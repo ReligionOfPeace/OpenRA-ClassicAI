@@ -635,6 +635,10 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   const combat = ui.byId('combat-time');
   combat.value = '5.00';
   combat.listeners.get('input')();
+  const production = ui.byId('economy-time');
+  production.value = '42.00';
+  production.listeners.get('input')();
+  ui.flushFrames();
 
   delete entry.firstAttempt;
   entry.sourceAttempt = archived;
@@ -703,9 +707,19 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
   assert.equal(selector.value, '0');
   assert.equal(combat.value, '5.00');
+  assert.equal(ui.byId('economy-position').value, '42.00');
   const repairedCutoff = rows.children[0].children.at(-2).children[0];
   ui.byId('combat-matrix-return').listeners.get('click')();
   assert.equal(repairedCutoff.focused, true);
+
+  folder.files = [files[0], files[1], matrixFile('archive/b.json', updatedB), ...files.slice(3)];
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs/);
+  await selector.listeners.get('change')();
+  folder.files = files;
+  await folder.listeners.get('change')();
+  assert.equal(selector.value, '');
+  assert.match(ui.byId('matrix-status').contents, /recorded pairs available/);
 });
 
 test('earlier attempts stay ordered and keep their own cutoff after repeated resumes', async () => {
