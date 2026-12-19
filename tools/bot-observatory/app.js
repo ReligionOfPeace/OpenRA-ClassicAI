@@ -185,6 +185,8 @@ const matrixStatus = document.querySelector('#matrix-status');
 const matrixOverview = document.querySelector('#matrix-overview');
 const matrixContext = document.querySelector('#matrix-context');
 const matrixRows = document.querySelector('#matrix-rows');
+const matrixSummary = document.querySelector('#matrix-summary');
+const matrixReturnButtons = ['combat', 'economy'].map(kind => document.querySelector('#' + kind + '-matrix-return'));
 const runs = [...samples];
 let usingExample = [true, true];
 const loadVersions = [0, 0];
@@ -192,6 +194,7 @@ const loadErrors = ['', ''];
 let matrixVersion = 0;
 let matrixPairs = [];
 let activeMatrixPair = null;
+let matrixCutoffOrigin = null;
 let incompletePair = false;
 
 function renderTracks() {
@@ -347,7 +350,16 @@ const matrixStates = new Map([
 function setActiveMatrixPair(pair) {
   activeMatrixPair?.button.removeAttribute('aria-current');
   activeMatrixPair = pair;
+  matrixCutoffOrigin = null;
   activeMatrixPair?.button.setAttribute('aria-current', 'true');
+  for (const button of matrixReturnButtons) button.hidden = !pair;
+}
+
+for (const button of matrixReturnButtons) {
+  button.addEventListener('click', () => {
+    matrixOverview.open = true;
+    (matrixCutoffOrigin ?? matrixSummary).focus();
+  });
 }
 
 function renderBatchRow(entry, map, available, attempt) {
@@ -434,6 +446,7 @@ function addMatrixPair(entry, map, attempt, files, controls) {
     cutoffButton.setAttribute('aria-label', 'Open ' + kind + ' cutoff · ' + attemptLabel + ' · ' + caption);
     cutoffButton.addEventListener('click', async () => {
       if (!await open() || activeMatrixPair !== pair || matrixPair.value !== value || !jump()) return;
+      matrixCutoffOrigin = cutoffButton;
       const heading = document.querySelector('#' + headingId);
       heading.tabIndex = -1;
       heading.focus();

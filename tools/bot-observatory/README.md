@@ -213,7 +213,8 @@ In the browser viewer, choose the `viewer` subfolder and select a recorded pair
 to open both logs together. Expand **Batch results** and use **Open pair**
 to load an available attempt directly from its row. The row button marks
 the attempt currently loaded. Select a cutoff value in that row to load the
-pair and jump there. The table shows first attack
+pair and jump there. **Back to Batch results** returns to the cutoff control
+that opened the comparison. The table shows first attack
 times, each run's endpoint, shared combat and production cutoffs, and the
 status of pairs that are still recording or could not be loaded. Combat
 coverage is measured after each first attack order. Production coverage

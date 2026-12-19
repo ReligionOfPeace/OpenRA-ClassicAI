@@ -484,6 +484,11 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
   await cells.at(-1).children[0].listeners.get('click')();
   assert.equal(ui.byId('economy-position').value, '100.00');
   assert.equal(ui.byId('economy-title').focused, true);
+  const back = ui.byId('economy-matrix-return');
+  assert.equal(back.hidden, false);
+  back.listeners.get('click')();
+  assert.equal(cells.at(-1).children[0].focused, true);
+  assert.equal(ui.byId('matrix-overview').open, true);
 
   entry.commonProductionMs = 100020;
   await folder.listeners.get('change')();
