@@ -234,8 +234,8 @@ verifier when browser checksum verification is unavailable. Re-select the
 same folder to read a newer manifest. If the folder has no valid manifest,
 the current batch stays available. When the new manifest contains the
 selected attempt with the same verified log hashes, both clocks keep their
-positions and the new results become available. **Back to Batch results**
-still returns to the cutoff that opened the comparison when that control is
+positions and the viewer announces newly available pairs that have log
+checksums. **Back to Batch results** still returns to the cutoff that opened the comparison when that control is
 available. If rereading the logs fails, the comparison stays visible with a
 verification error. Reopen the repaired folder to restore the selection.
 

@@ -64,6 +64,7 @@ const stopReasons = {
 };
 
 const plannedStops = new Set(['match_ended', 'milestones_complete', 'tick_limit', 'objectives_resolved']);
+const sha256Pattern = /^[a-f0-9]{64}$/;
 
 const samples = [
   sampleRun('Run A', 2, [625, 1100, 1800, 2100]),
@@ -465,6 +466,12 @@ function addMatrixPair(entry, map, attempt, files, controls) {
     addCutoffAction(row.productionCell, 'production', economyViewer.jumpToSharedCutoff, 'economy-title');
 }
 
+function matrixPairIdentity({entry, map}) {
+  const hashes = entry.runs.map(run => run.sha256);
+  return hashes.every(hash => typeof hash === 'string' && sha256Pattern.test(hash))
+    ? JSON.stringify([map, entry.seed, entry.status, ...hashes]) : null;
+}
+
 matrixFolder.addEventListener('click', () => {
   // Let the same directory be selected again after its manifest updates.
   matrixFolder.value = '';
@@ -519,7 +526,8 @@ matrixFolder.addEventListener('change', async () => {
     if (version !== matrixImportVersion) return;
 
     const restore = activeMatrixPair?.checksumsVerified && matrixPair.value === activeMatrixPair.value
-      ? {pair: activeMatrixPair, origin: matrixCutoffOrigin} : pendingMatrixRestore;
+      ? {identity: matrixPairIdentity(activeMatrixPair), origin: matrixCutoffOrigin,
+        available: new Set(matrixPairs.map(matrixPairIdentity))} : pendingMatrixRestore;
     ++matrixVersion;
     setActiveMatrixPair(null);
     matrixPairs = [];
@@ -568,15 +576,18 @@ matrixFolder.addEventListener('change', async () => {
       ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
       : 'This folder has no recorded pairs with both logs.';
 
-    if (restore) {
-      const previous = restore.pair;
-      const matches = matrixPairs.filter(({entry, map}) => map === previous.map &&
-        entry.seed === previous.entry.seed && entry.status === previous.entry.status &&
-        entry.runs.every((run, index) => run.sha256 === previous.entry.runs[index].sha256));
+    if (restore?.identity) {
+      const identities = matrixPairs.map(matrixPairIdentity);
+      const matches = matrixPairs.filter((_, index) => identities[index] === restore.identity);
       if (matches.length === 1) {
         pendingMatrixRestore = restore;
         matrixPair.value = matches[0].value;
-        if (await loadMatrixPair(true)) matrixCutoffOrigin = restore.origin;
+        if (await loadMatrixPair(true) && activeMatrixPair === matches[0]) {
+          matrixCutoffOrigin = restore.origin;
+          const added = new Set(identities.filter(identity => identity && !restore.available.has(identity))).size;
+          if (added)
+            matrixStatus.textContent += ' ' + added + ' new recorded ' + (added === 1 ? 'pair' : 'pairs') + ' available.';
+        }
       }
     }
   } catch (failure) {
@@ -656,7 +667,7 @@ function checkMatrixOutcome(entry, loaded, controls) {
 async function readMatrixRun(file, record) {
   if (record.sha256 === undefined)
     return {run: validateRun(JSON.parse(await file.text())), checksumVerified: false};
-  if (typeof record.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(record.sha256))
+  if (typeof record.sha256 !== 'string' || !sha256Pattern.test(record.sha256))
     throw new Error('Invalid SHA-256 checksum for ' + file.name + '.');
   if (!globalThis.crypto?.subtle)
     return {run: validateRun(JSON.parse(await file.text())), checksumVerified: false};

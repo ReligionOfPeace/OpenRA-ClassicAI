@@ -648,7 +648,7 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   folder.files = [matrixFile('summary.json', summary), ...archiveFiles,
     matrixFile('final/a.json', a), matrixFile('final/b.json', b)];
   await folder.listeners.get('change')();
-  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified.*1 new recorded pair available/);
   assert.equal(selector.value, '0');
   assert.equal(combat.value, '5.00');
   assert.match(selector.contents, /Retry/);
@@ -705,6 +705,7 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   finishRead(await repaired.arrayBuffer());
   await slow;
   assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.doesNotMatch(ui.byId('matrix-status').contents, /new recorded/);
   assert.equal(selector.value, '0');
   assert.equal(combat.value, '5.00');
   assert.equal(ui.byId('economy-position').value, '42.00');
