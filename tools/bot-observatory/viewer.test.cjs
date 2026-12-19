@@ -501,6 +501,20 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
   assert.equal(jump.contents, 'Jump to provisional cutoff');
 
   b.observation.exact = true;
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /pair status differs from the recorded stop reasons/);
+
+  entry.status = 'incomplete';
+  b.observation.stopReason = 'tick_limit';
+  b.observation.exact = false;
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /planned stop needs an exact observation endpoint/);
+
+  b.observation.exact = true;
   b.observation.stopReason = a.observation.stopReason;
   await ui.load(b, 'b');
   assert.equal(jump.contents, 'Jump to shared cutoff');

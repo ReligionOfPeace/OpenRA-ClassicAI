@@ -225,7 +225,8 @@ coverage and marks the shared cutoff as provisional. If either first attack
 is missing, the jump button stays disabled. The viewer checks SHA-256 log
 checksums when the manifest supplies them and the browser supports local
 cryptography. It also checks the logged intervals, opponent, random stream,
-and tick limit against those fields when the manifest provides them. **Log checksums verified** confirms both files matched their
+and tick limit against those fields when the manifest provides them. A pair's
+status must agree with the recorded stop reasons. **Log checksums verified** confirms both files matched their
 manifest. Use the command-line verifier when browser checksum verification
 is unavailable. Re-select the same folder to read a newer manifest. When
 the new manifest contains the currently selected attempt with the same

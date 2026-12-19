@@ -63,6 +63,8 @@ const stopReasons = {
   script_error: 'Map script failed',
 };
 
+const plannedStops = new Set(['match_ended', 'milestones_complete', 'tick_limit', 'objectives_resolved']);
+
 const samples = [
   sampleRun('Run A', 2, [625, 1100, 1800, 2100]),
   sampleRun('Run B', 4, [625, 1100, 2010, 2360]),
@@ -605,6 +607,19 @@ function checkMatrixTiming(entry, loaded) {
   }
 }
 
+function checkMatrixOutcome(entry, loaded, controls) {
+  const observations = loaded.map(run => run.observation);
+  if (entry.status === 'completed' && observations.some(observation => !observation.exact))
+    throw new Error('A completed pair needs exact observation endpoints.');
+  if (observations.some(observation => plannedStops.has(observation.stopReason) && !observation.exact))
+    throw new Error('A planned stop needs an exact observation endpoint.');
+
+  const completed = observations.every(({stopReason}) => controls.opponent === 'observatory-fixed'
+    ? stopReason === 'tick_limit' : plannedStops.has(stopReason));
+  if (completed !== (entry.status === 'completed'))
+    throw new Error('The pair status differs from the recorded stop reasons.');
+}
+
 async function readMatrixRun(file, record) {
   if (record.sha256 === undefined)
     return {run: validateRun(JSON.parse(await file.text())), checksumVerified: false};
@@ -641,8 +656,7 @@ async function loadMatrixPair(preserveView = false) {
     if (!isCurrent()) return;
     checkMatrixControls(entry, loaded, controls);
     checkMatrixTiming(entry, loaded);
-    if (entry.status === 'completed' && loaded.some(run => !run.observation.exact))
-      throw new Error('A completed pair needs exact observation endpoints.');
+    checkMatrixOutcome(entry, loaded, controls);
     for (const [index, run] of loaded.entries()) {
       runs[index] = run;
       inputs[index].value = '';
