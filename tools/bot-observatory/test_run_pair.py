@@ -443,11 +443,24 @@ class MatrixVerificationTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             output = Path(directory)
-            archived = runner["copy_source_attempt"](output, "pair-001", self.viewer.resolve(), attempts[launches[0]])
+            archived = runner["copy_source_attempt"](output, "pair-001", self.viewer.resolve(), attempts[launches[0]][0])
             self.assertEqual(archived["commonFollowUpMs"], 1800)
             for previous, copied in zip(self.pair["runs"], archived["runs"]):
                 self.assertEqual((output / copied["log"]).read_bytes(), (self.viewer / previous["log"]).read_bytes())
             runner["verify_archived_attempts"](output.resolve(), self.summary, {"seed": 42, "sourceAttempt": archived})
+
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            write_bytes = Path.write_bytes
+
+            def fail_second_log(path, data):
+                if path.name == "interval-4.json":
+                    raise OSError("Could not write second log.")
+                return write_bytes(path, data)
+
+            with patch.object(Path, "write_bytes", fail_second_log), self.assertRaises(OSError):
+                runner["copy_source_attempt"](output, "pair-001", self.viewer.resolve(), attempts[launches[0]][0])
+            self.assertEqual(list((output / "pair-001").iterdir()), [])
 
         changed = self.viewer / record["log"]
         changed.write_bytes(changed.read_bytes() + b" ")
@@ -472,7 +485,110 @@ class MatrixVerificationTests(unittest.TestCase):
         options = Namespace(retry_matrix=self.viewer, timeout=120, platform=None, checkpoint_ticks=None)
         launches, _, attempts = runner["prepare_matrix_retry"](options)
         self.assertEqual(launches, [("warwind.oramap", 42)])
-        self.assertEqual(attempts[launches[0]], self.pair["firstAttempt"])
+        self.assertEqual(attempts[launches[0]], [self.pair["firstAttempt"]])
+
+    def timeout_attempt(self, directory, tick):
+        attempt = {"status": "incomplete", "commonFollowUpMs": (tick - 200) * 20, "runs": []}
+        for record in self.pair["runs"]:
+            match_log = json.loads((self.viewer / record["log"]).read_bytes())
+            archived = {**record, "log": f"{directory}/{Path(record['log']).name}"}
+            if archived["interval"] == 4:
+                match_log["observation"].update(stopReason="wall_timeout", exact=False, observedThroughTick=tick)
+            archived["observation"] = match_log["observation"]
+            self.write_log(archived, match_log)
+            attempt["runs"].append(archived)
+        return attempt
+
+    def arrange_retry_history(self):
+        older = self.timeout_attempt("oldest", 280)
+        source = self.timeout_attempt("source", 285)
+        first = self.timeout_attempt("first", 290)
+        first["observations"] = [run["observation"] for run in first["runs"]]
+        self.pair.update(status="interrupted", earlierAttempts=[older], sourceAttempt=source, firstAttempt=first)
+        del self.pair["runs"]
+        (self.viewer / "summary.json").write_text(json.dumps(self.summary), encoding="utf-8")
+        return older, source, first
+
+    def interrupt_retry(self, **replacements):
+        engine = self.viewer / "engine"
+        (engine / "ra/v2").mkdir(parents=True)
+        (engine / "bin").mkdir()
+        (engine / "bin/OpenRA.dll").touch()
+        output = self.viewer / "output"
+        args = [str(engine), "--content", str(engine), "--output", str(output),
+                "--retry-matrix", str(self.viewer)]
+        with patch.dict(main.__globals__, replacements), patch("shutil.which", return_value="/dotnet"), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(main(args), 130)
+        manifest, = output.glob("matrix-*/viewer/summary.json")
+        return manifest.parent.resolve(), json.loads(manifest.read_bytes())
+
+    def test_repeated_retry_preserves_and_reports_each_earlier_attempt(self):
+        original = self.arrange_retry_history()
+        code, output, errors = self.verify()
+        self.assertEqual((code, errors), (1, ""))
+        self.assertEqual(output.splitlines()[1:], [
+            "  Earlier attempt 1: verified, 1.60 s shared cutoff (provisional)",
+            "  Source attempt: verified, 1.70 s shared cutoff (provisional)",
+            "  First attempt: verified, 1.80 s shared cutoff (provisional)",
+        ])
+        self.assertEqual(len(self.verify("--csv")[1].splitlines()), 2)
+
+        viewer, summary = self.interrupt_retry(run_session=Mock(side_effect=KeyboardInterrupt))
+        entry, = summary["pairs"]
+        copied_history = [*entry["earlierAttempts"], entry["sourceAttempt"]]
+        self.assertEqual([item["commonFollowUpMs"] for item in copied_history], [1600, 1700, 1800])
+        self.assertEqual(len({run["log"] for item in copied_history for run in item["runs"]}), 6)
+        runner["verify_archived_attempts"](viewer, summary, entry)
+        for before, after in zip(original, copied_history, strict=True):
+            for original_log, copied_log in zip(before["runs"], after["runs"], strict=True):
+                self.assertEqual((self.viewer / original_log["log"]).read_bytes(),
+                                 (viewer / copied_log["log"]).read_bytes())
+
+    def test_interruption_during_archiving_keeps_a_readable_manifest(self):
+        self.arrange_retry_history()
+        copy_attempt = runner["copy_source_attempt"]
+
+        def copy_until_interrupted(viewer, directory, source, attempt, folder):
+            if folder == "earlier-attempt-002":
+                raise KeyboardInterrupt
+            return copy_attempt(viewer, directory, source, attempt, folder)
+
+        viewer, summary = self.interrupt_retry(copy_source_attempt=copy_until_interrupted)
+        entry, = summary["pairs"]
+        self.assertEqual(entry["status"], "interrupted")
+        self.assertNotIn("sourceAttempt", entry)
+        self.assertEqual([item["commonFollowUpMs"] for item in entry["earlierAttempts"]], [1600])
+        runner["verify_archived_attempts"](viewer, summary, entry)
+        options = Namespace(retry_matrix=viewer, timeout=None, platform=None, checkpoint_ticks=None)
+        launches, _, histories = runner["prepare_matrix_retry"](options)
+        self.assertEqual(histories[launches[0]], entry["earlierAttempts"])
+
+    def test_retry_omits_a_corrupt_older_attempt_and_a_duplicate_fallback(self):
+        older, source, first = self.arrange_retry_history()
+        options = Namespace(retry_matrix=self.viewer, timeout=None, platform=None, checkpoint_ticks=None)
+        corrupted = self.viewer / older["runs"][1]["log"]
+        corrupted.write_bytes(corrupted.read_bytes() + b" ")
+        code, _, errors = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("Earlier attempt 1: SHA-256 mismatch", errors)
+        with redirect_stderr(io.StringIO()) as retry_errors:
+            launches, _, recovered = runner["prepare_matrix_retry"](options)
+        self.assertEqual(recovered[launches[0]], [source, first])
+        self.assertIn("source logs could not be archived", retry_errors.getvalue())
+
+        # A failed automatic retry publishes a second copy of its first attempt.
+        fallback = {"status": "incomplete", "runs": [], "commonFollowUpMs": first["commonFollowUpMs"]}
+        for record in first["runs"]:
+            original_log = json.loads((self.viewer / record["log"]).read_bytes())
+            copied = {**record, "log": "fallback/" + Path(record["log"]).name}
+            self.write_log(copied, original_log)
+            fallback["runs"].append(copied)
+        self.pair.update(fallback, retryError="Client failed to start.")
+        self.assertEqual(self.verify()[0], 1)
+        with redirect_stderr(io.StringIO()):
+            _, _, recovered = runner["prepare_matrix_retry"](options)
+        self.assertEqual(recovered[launches[0]], [source, first])
 
     def test_retries_only_unfinished_pairs_with_original_settings(self):
         self.summary["requestedCheckpointTicks"] = 250

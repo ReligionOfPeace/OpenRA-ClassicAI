@@ -423,6 +423,11 @@ matrixFolder.addEventListener('change', async () => {
       const hasPairFiles = runs => Array.isArray(runs) && runs.length === 2 && runs.every(run => files.has(run?.log));
       const archivedFallback = retryFailed && first && hasPairFiles(entry.firstAttempt.runs) &&
         !(entry.status === 'incomplete' && hasPairFiles(entry.runs));
+      const earlier = Array.isArray(entry.earlierAttempts) ? entry.earlierAttempts : [];
+      for (const [index, archived] of earlier.entries()) {
+        if (hasLogs(archived))
+          addMatrixPair({...archived, seed: entry.seed}, map, 'Earlier attempt ' + (index + 1), files, stopAtObjectives);
+      }
       if (source)
         addMatrixPair({...entry.sourceAttempt, seed: entry.seed}, map, 'Source attempt', files, stopAtObjectives);
       if (first && (!retryFailed || archivedFallback)) {
@@ -431,7 +436,7 @@ matrixFolder.addEventListener('change', async () => {
       }
       if (!archivedFallback || entry.status !== 'incomplete') {
         const attempt = retryFailed && entry.status === 'incomplete' ? 'First attempt'
-          : source || first ? 'Retry' : '';
+          : source || first || earlier.length ? 'Retry' : '';
         addMatrixPair(entry, map, attempt, files, stopAtObjectives);
       }
     }

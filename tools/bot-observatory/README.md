@@ -209,9 +209,11 @@ source folder intact and records its summary hash in the new manifest.
 The retry inherits the objective-stopping setting along with the other match
 controls. Valid logs from an incomplete source pair are copied into the new
 viewer folder. Select **Source attempt** and **Retry** to compare their
-cutoffs in one folder. When resuming an interrupted retry, the runner can
-reuse the archived logs from its last inspectable attempt. Pairs with
-missing or damaged source logs can still be retried.
+cutoffs in one folder. When resuming an interrupted or incomplete retry,
+the latest inspectable attempt becomes **Source attempt**. Older verified
+attempts appear first as **Earlier attempt 1**, **Earlier attempt 2**, and
+so on. The runner skips missing or damaged source logs and can still
+retry the pair. The offline verifier checks every copied attempt.
 If the source records a checkpoint interval, the retry uses it unless
 `--checkpoint-ticks` supplies a new request.
 
@@ -219,7 +221,8 @@ If the source records a checkpoint interval, the retry uses it unless
 
 Use the runner to audit a portable viewer export without OpenRA or game
 content. It checks the log hashes and recorded controls and recalculates
-first attack times and shared cutoffs from the saved observations.
+first attack times and shared cutoffs from the saved observations. The text
+report lists each verified archived attempt and its provisional cutoff.
 
 ```sh
 python3 tools/bot-observatory/run-pair.py --verify-matrix ./observatory-runs/matrix-EXAMPLE/viewer
