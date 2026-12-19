@@ -954,6 +954,8 @@ test('a later folder warning survives an in-flight cutoff load', async () => {
   assert.equal(ui.byId('combat-position').value, '28.00');
   assert.equal(ui.byId('combat-title').focused, true);
   assert.match(ui.byId('matrix-status').contents, /contains summary.json.*previous batch/);
+  await button.listeners.get('click')();
+  assert.match(ui.byId('matrix-status').contents, /contains summary.json.*previous batch/);
 });
 
 test('a manual import takes precedence over a pending batch cutoff jump', async () => {

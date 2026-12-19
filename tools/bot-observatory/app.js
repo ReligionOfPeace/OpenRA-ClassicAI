@@ -474,9 +474,7 @@ async function openMatrixPair(pair, kind) {
   const request = {pair, kind};
   pendingMatrixOpen = request;
   try {
-    if (activeMatrixPair === pair && matrixPair.value === pair.value) {
-      matrixStatus.textContent = pair.statusMessage;
-    } else {
+    if (activeMatrixPair !== pair || matrixPair.value !== pair.value) {
       matrixPair.value = pair.value;
       if (!await loadMatrixPair()) return;
     }
