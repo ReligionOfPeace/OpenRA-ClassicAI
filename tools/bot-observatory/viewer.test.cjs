@@ -978,3 +978,24 @@ test('batch results expose partial and unavailable pairs without loading their l
     assert.match(ui.byId('matrix-status').contents, /previous batch/);
   }
 });
+
+test('an unreadable older manifest leaves a newer batch in place', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const manifest = matrixFile('summary.json', {
+    version: 1,
+    pairs: [{map: 'warwind.oramap', seed: 42, status: 'running'}],
+  });
+  let fail;
+  folder.files = [{...manifest, text: () => new Promise((_, reject) => { fail = reject; })}];
+  const older = folder.listeners.get('change')();
+
+  folder.files = [manifest];
+  await folder.listeners.get('change')();
+  fail(new Error('The old file handle disappeared.'));
+  await older;
+
+  assert.equal(ui.byId('matrix-overview').hidden, false);
+  assert.match(ui.byId('matrix-rows').contents, /warwind/);
+  assert.match(ui.byId('matrix-status').contents, /no recorded pairs with both logs/);
+});
