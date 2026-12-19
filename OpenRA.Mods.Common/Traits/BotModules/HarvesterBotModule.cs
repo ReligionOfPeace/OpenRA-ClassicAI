@@ -39,7 +39,7 @@ namespace OpenRA.Mods.Common.Traits
 		[Desc("When an idle harvester cannot find resources, increase the wait to this many scan intervals.")]
 		public readonly int ScanIntervalMultiplerWhenNoResources = 5;
 
-		[Desc("Avoid enemy actors nearby when searching for a new resource patch. Should be somewhere near the max weapon range.")]
+		[Desc("Avoid enemy actors nearby when searching for a new resource patch. Set below one cell to disable avoidance.")]
 		public readonly WDist HarvesterEnemyAvoidanceRadius = WDist.FromCells(10);
 
 		[Desc("For each enemy within the threat radius, apply the following cost multiplier for every cell that needs to be moved through.")]
@@ -382,11 +382,6 @@ namespace OpenRA.Mods.Common.Traits
 					claimLayer.CanClaimCell(actor, kvp.Key))
 				.Select(kvp => kvp.Key);
 
-			var avoidanceCostForBin = new Dictionary<int2, int>();
-			var cellRadius = Info.HarvesterEnemyAvoidanceRadius.Length / 1024;
-			var minCellCost = harv.Mobile.Locomotor.Info.TerrainSpeeds.Values.Min(ti => ti.Cost);
-			var cellCostMultiplier = Info.HarvesterEnemyAvoidanceCostMultipler;
-
 			static int2 CellToBin(CPos cell, int cellRadius)
 			{
 				return new int2(
@@ -410,22 +405,28 @@ namespace OpenRA.Mods.Common.Traits
 				return threatActors.Count() * minCellCost * cellCostMultipler;
 			}
 
-			var path = harv.Mobile.PathFinder.FindPathToTargetCells(
-				actor, scanFromActor.Location, targets, BlockedByActor.Stationary,
-				loc =>
+			var cellRadius = Info.HarvesterEnemyAvoidanceRadius.Length / 1024;
+			Func<CPos, int> customCost = null;
+			if (cellRadius > 0)
+			{
+				var avoidanceCostForBin = new Dictionary<int2, int>();
+				var minCellCost = harv.Mobile.Locomotor.Info.TerrainSpeeds.Values.Min(ti => ti.Cost);
+				var cellCostMultiplier = Info.HarvesterEnemyAvoidanceCostMultipler;
+				customCost = loc =>
 				{
-					// Avoid areas with enemies.
 					var bin = CellToBin(loc, cellRadius);
 					if (avoidanceCostForBin.TryGetValue(bin, out var avoidanceCost))
 						return avoidanceCost;
 
-					// PERF: Calculate a "bin" for a threat area.
-					// This allows future custom cost checks to reuse the result for that area,
-					// rather than calculating it fresh for every cell explored for the path.
+					// Cache the cost for each threat area so cells in the same bin can reuse it.
 					avoidanceCost = CalculateAvoidanceCostForBin(world, bin, cellRadius, actor, minCellCost, cellCostMultiplier);
 					avoidanceCostForBin.Add(bin, avoidanceCost);
 					return avoidanceCost;
-				});
+				};
+			}
+
+			var path = harv.Mobile.PathFinder.FindPathToTargetCells(
+				actor, scanFromActor.Location, targets, BlockedByActor.Stationary, customCost);
 
 			if (path.Count == 0)
 				return Target.Invalid;
