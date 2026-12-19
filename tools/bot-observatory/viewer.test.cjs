@@ -481,6 +481,14 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
   assert.equal(ui.byId('combat-time').value, '28.00');
   assert.equal(ui.byId('combat-title').focused, true);
 
+  const clock = ui.byId('combat-clock');
+  clock.value = 'match';
+  clock.listeners.get('change')();
+  assert.equal(jump.disabled, true);
+  await cells.at(-2).children[0].listeners.get('click')();
+  assert.equal(clock.value, 'elapsed');
+  assert.equal(ui.byId('combat-time').value, '28.00');
+
   await cells.at(-1).children[0].listeners.get('click')();
   assert.equal(ui.byId('economy-position').value, '100.00');
   assert.equal(ui.byId('economy-title').focused, true);

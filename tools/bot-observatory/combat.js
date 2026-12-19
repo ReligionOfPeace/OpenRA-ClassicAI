@@ -119,6 +119,10 @@ const combatViewer = (() => {
     return run.events.reduce((first, event) => event.type === 'attack_order' ? Math.min(first, event.tick) : first, Infinity);
   }
 
+  function hasFirstOrderTrace(model) {
+    return model.trace && Number.isFinite(model.anchor);
+  }
+
   function show(runs, mixingExamples, incompletePair) {
     mixed = mixingExamples;
     provisional = incompletePair || runs.some(run => run.observation?.exact !== true);
@@ -137,7 +141,7 @@ const combatViewer = (() => {
       };
     });
     const available = models.some(model => model.trace);
-    const canAlign = models.some(model => model.trace && Number.isFinite(model.anchor));
+    const canAlign = models.some(hasFirstOrderTrace);
     byId('combat-empty').hidden = available;
     byId('combat-content').hidden = !available;
     clock.options[0].disabled = !canAlign;
@@ -197,7 +201,7 @@ const combatViewer = (() => {
   function rebuild(resetPosition = false) {
     const aligned = relative();
     byId('combat-relative').hidden = !aligned;
-    const covered = models.filter(model => model.trace && Number.isFinite(model.anchor));
+    const covered = models.filter(hasFirstOrderTrace);
     sharedCutoff = aligned && covered.length === models.length
       ? Math.min(...covered.map(model => eventTime(model, model.end))) : null;
     sharedWindow.disabled = sharedCutoff === null;
@@ -406,6 +410,10 @@ const combatViewer = (() => {
   openingOnly.addEventListener('change', () => rebuild());
   filter.addEventListener('change', () => rebuild());
   function jumpToSharedCutoff() {
+    if (!relative() && models.every(hasFirstOrderTrace)) {
+      clock.value = 'elapsed';
+      rebuild();
+    }
     if (sharedCutoff === null) return false;
     // The slider displays hundredths, but combat events use the recorded boundary.
     slider.value = sharedCutoff.toFixed(2);
