@@ -194,6 +194,7 @@ let matrixImportVersion = 0;
 let matrixVersion = 0;
 let matrixPairs = [];
 let activeMatrixPair = null;
+let pendingMatrixRestore = null;
 let matrixCutoffOrigin = null;
 let incompletePair = false;
 
@@ -354,6 +355,7 @@ const matrixStates = new Map([
 function setActiveMatrixPair(pair) {
   activeMatrixPair?.button.removeAttribute('aria-current');
   activeMatrixPair = pair;
+  pendingMatrixRestore = null;
   matrixCutoffOrigin = null;
   activeMatrixPair?.button.setAttribute('aria-current', 'true');
   for (const button of matrixReturnButtons) button.hidden = !pair;
@@ -516,9 +518,8 @@ matrixFolder.addEventListener('change', async () => {
       intervals, opponent, isolatedBotRandom, maxTicks};
     if (version !== matrixImportVersion) return;
 
-    const previous = activeMatrixPair?.checksumsVerified && matrixPair.value === activeMatrixPair.value
-      ? activeMatrixPair : null;
-    const previousOrigin = matrixCutoffOrigin;
+    const restore = activeMatrixPair?.checksumsVerified && matrixPair.value === activeMatrixPair.value
+      ? {pair: activeMatrixPair, origin: matrixCutoffOrigin} : pendingMatrixRestore;
     ++matrixVersion;
     setActiveMatrixPair(null);
     matrixPairs = [];
@@ -567,13 +568,15 @@ matrixFolder.addEventListener('change', async () => {
       ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
       : 'This folder has no recorded pairs with both logs.';
 
-    if (previous) {
+    if (restore) {
+      const previous = restore.pair;
       const matches = matrixPairs.filter(({entry, map}) => map === previous.map &&
         entry.seed === previous.entry.seed && entry.status === previous.entry.status &&
         entry.runs.every((run, index) => run.sha256 === previous.entry.runs[index].sha256));
       if (matches.length === 1) {
+        pendingMatrixRestore = restore;
         matrixPair.value = matches[0].value;
-        if (await loadMatrixPair(true)) matrixCutoffOrigin = previousOrigin;
+        if (await loadMatrixPair(true)) matrixCutoffOrigin = restore.origin;
       }
     }
   } catch (failure) {
@@ -667,6 +670,7 @@ async function readMatrixRun(file, record) {
 }
 
 async function loadMatrixPair(preserveView = false) {
+  if (!preserveView) pendingMatrixRestore = null;
   if (!matrixPair.value) {
     setActiveMatrixPair(null);
     for (const index of loadVersions.keys()) ++loadVersions[index];

@@ -682,6 +682,30 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs/);
   assert.equal(selector.value, '');
   assert.equal(combat.value, '5.00');
+
+  const repaired = matrixFile('archive/b.json', timeout);
+  const files = [currentFiles[0], currentFiles[1], repaired, ...currentFiles.slice(3)];
+  let startRead;
+  let finishRead;
+  const reading = new Promise(resolve => { startRead = resolve; });
+  folder.files = [...files];
+  folder.files[2] = {...repaired, arrayBuffer: () => {
+    startRead();
+    return new Promise(resolve => { finishRead = resolve; });
+  }};
+  const slow = folder.listeners.get('change')();
+  await reading;
+
+  folder.files = files;
+  await folder.listeners.get('change')();
+  finishRead(await repaired.arrayBuffer());
+  await slow;
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.equal(selector.value, '0');
+  assert.equal(combat.value, '5.00');
+  const repairedCutoff = rows.children[0].children.at(-2).children[0];
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  assert.equal(repairedCutoff.focused, true);
 });
 
 test('earlier attempts stay ordered and keep their own cutoff after repeated resumes', async () => {
