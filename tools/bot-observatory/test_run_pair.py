@@ -1,5 +1,6 @@
 from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
+import csv
 import hashlib
 import io
 import json
@@ -317,6 +318,58 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertIn("warwind.oramap,42,completed,verified,2,4,2000,4000,2000", output)
         with redirect_stdout(io.StringIO()):
             self.assertEqual(main([f"--verify-matrix={self.viewer}"]), 0)
+
+    def test_production_csv_uses_each_attempts_own_shared_endpoint(self):
+        first = self.timeout_attempt("first", 290)
+        first["observations"] = [record["observation"] for record in first["runs"]]
+        self.pair["firstAttempt"] = first
+        for record in [*first["runs"], *self.pair["runs"]]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            end = run["observation"]["observedThroughTick"]
+            run["economy"] = {
+                "samples": [{"tick": 100, "productionPaid": 400, "productionRefunded": 0},
+                            {"tick": end, "productionPaid": 600, "productionRefunded": 50}],
+                "jobs": [{"queuedAt": 100, "completedAt": 290 if end == 290 else 300}],
+            }
+            self.write_log(record, run)
+
+        code, output, errors = self.verify("--production-csv")
+        self.assertEqual((code, errors), (0, ""))
+        archived_a, archived_b, final_a, final_b = list(csv.DictReader(io.StringIO(output)))
+        self.assertEqual((archived_a["attempt"], archived_b["attempt_status"]), ("First attempt", "incomplete"))
+        self.assertEqual((archived_a["shared_production_ms"], archived_b["shared_provisional"]), ("5800", "True"))
+        self.assertEqual((archived_a["recorded_sample_ms"], archived_a["shared_sample_ms"]), ("6000", "2000"))
+        self.assertEqual((archived_a["shared_completed"], archived_b["shared_completed"]), ("0", "1"))
+        self.assertEqual((final_a["attempt"], final_b["attempt_status"]), ("Current", "completed"))
+        self.assertEqual((final_a["shared_production_ms"], final_b["shared_provisional"]), ("6000", "False"))
+        self.assertEqual((final_a["shared_completed"], final_b["shared_completed"]), ("1", "1"))
+
+    def test_production_csv_uses_blanks_for_unrecorded_production(self):
+        record = self.pair["runs"][0]
+        run = json.loads((self.viewer / record["log"]).read_bytes())
+        run["economy"] = {"samples": [{"tick": 100, "productionPaid": 0, "productionRefunded": 0}], "jobs": []}
+        self.write_log(record, run)
+        code, output, errors = self.verify("--production-csv")
+        self.assertEqual((code, errors), (0, ""))
+        a, b = list(csv.DictReader(io.StringIO(output)))
+        self.assertEqual((a["recorded_queued"], b["recorded_queued"]), ("0", ""))
+        self.assertEqual((a["shared_production_ms"], b["shared_paid"]), ("", ""))
+
+        run["economy"]["samples"].append({"tick": 90, "productionPaid": 0, "productionRefunded": 0})
+        self.write_log(record, run)
+        code, output, errors = self.verify("--production-csv")
+        self.assertEqual(code, 1)
+        self.assertIn("Invalid production checkpoint", errors)
+        self.assertEqual(list(csv.DictReader(io.StringIO(output))), [])
+
+    def test_production_csv_reports_fallback_only_once(self):
+        first = self.timeout_attempt("first", 290)
+        first["observations"] = [record["observation"] for record in first["runs"]]
+        self.pair.update(first, firstAttempt=first, retryError="Client failed to start.")
+        code, output, errors = self.verify("--production-csv")
+        self.assertEqual((code, errors), (1, ""))
+        self.assertEqual([row["attempt"] for row in csv.DictReader(io.StringIO(output))],
+                         ["First attempt", "First attempt"])
 
     def test_verifies_difficulty_against_both_logs(self):
         self.summary["difficulty"] = "classic-hard"

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Optional
 
 from benchmark_map import MAP_NAME, wave_schedule, write_benchmark_map
 
@@ -27,6 +28,8 @@ BOT_PROFILES = (DEFAULT_BOT, "normal", "turtle", "naval")
 RECORDING_ERRORS = (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired)
 MATRIX_DATA_ERRORS = (OSError, KeyError, TypeError, AttributeError, ValueError, RuntimeError)
 PLANNED_STOPS = {"match_ended", "milestones_complete", "tick_limit", "objectives_resolved"}
+INTERRUPTED_STOPS = {"wall_timeout", "client_exited", "interrupted", "client_closed", "world_closed",
+                    "out_of_sync", "script_error", "in_progress"}
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,13 @@ class MatchProfile:
     archive: Path = None
     map_version: str = None
     wave_ticks: tuple = ()
+
+
+@dataclass(frozen=True)
+class VerifiedPair:
+    attack_ms: list
+    cutoff: Optional[int]
+    production_rows: tuple = ()
 
 
 def prepare_profile(args, session):
@@ -246,7 +256,7 @@ def print_production(matches):
     print_rows(endpoints)
     if endpoints[0] != endpoints[1]:
         end_ms = min(endpoints)
-        provisional = any(match["observation"].get("exact") is not True for match in matches)
+        provisional = not pair_completed(matches) or any(match["observation"].get("exact") is not True for match in matches)
         qualifier = "provisional " if provisional else ""
         print(f"Production through the {qualifier}shared match cutoff at {format_match_time(end_ms)}")
         print_rows((end_ms, end_ms), show_sample_time=True)
@@ -379,7 +389,53 @@ def read_matrix_log(viewer, record):
     return match
 
 
-def verify_matrix_pair(viewer, summary, pair):
+def production_csv_rows(records, matches, status):
+    observations = [match["observation"] for match in matches]
+    for observation in observations:
+        if (observation["stopReason"] not in PLANNED_STOPS | INTERRUPTED_STOPS or
+                type(observation["exact"]) is not bool):
+            raise ValueError("Invalid production observation.")
+    end_ticks = [observation["observedThroughTick"] for observation in observations]
+    steps = [match["setup"]["timestepMs"] for match in matches]
+    ends = [tick * step for tick, step in zip(end_ticks, steps)]
+    shared_ms = min(ends) if all(match.get("economy") is not None for match in matches) else None
+    provisional = status != "completed" or not all(observation["exact"] for observation in observations)
+
+    for record, match, observation, end_tick, step, end_ms in zip(records, matches, observations, end_ticks, steps, ends):
+        trace = match.get("economy")
+        if trace is not None:
+            def valid_tick(tick):
+                return type(tick) is int and 0 <= tick <= end_tick
+
+            if not isinstance(trace["samples"], list) or not trace["samples"] or not isinstance(trace["jobs"], list):
+                raise ValueError("Invalid production trace.")
+            previous = -1
+            for sample in trace["samples"]:
+                tick = sample["tick"]
+                if (not valid_tick(tick) or tick <= previous or
+                        any(type(sample[key]) is not int or sample[key] < 0 for key in ("productionPaid", "productionRefunded"))):
+                    raise ValueError("Invalid production checkpoint.")
+                previous = tick
+            for job in trace["jobs"]:
+                queued, completed = job["queuedAt"], job.get("completedAt")
+                if not valid_tick(queued) or (completed is not None and (not valid_tick(completed) or completed < queued)):
+                    raise ValueError("Invalid production job timing.")
+        end_totals = production_csv_totals(match, end_tick) if trace is not None else (None,) * 5
+        shared_totals = (production_csv_totals(match, shared_ms // step)
+                         if shared_ms is not None else (None,) * 5)
+        yield (record["interval"], end_ms, observation["stopReason"], observation["exact"],
+               shared_ms, provisional if shared_ms is not None else None, *end_totals, *shared_totals)
+
+
+def production_csv_totals(match, tick):
+    queued, completed, sample = production_at(match, tick)
+    if sample is None:
+        return queued, completed, None, None, None
+    return (queued, completed, sample["productionPaid"], sample["productionRefunded"],
+            sample["tick"] * match["setup"]["timestepMs"])
+
+
+def verify_matrix_pair(viewer, summary, pair, include_production=False):
     records = pair["runs"]
     intervals = summary["intervals"]
     if len(records) != 2 or [record["interval"] for record in records] != intervals:
@@ -427,10 +483,11 @@ def verify_matrix_pair(viewer, summary, pair):
     if (attacks != [record["firstAttackTick"] for record in records] or
             attack_ms != [record["firstAttackMs"] for record in records] or cutoff != pair["commonFollowUpMs"]):
         raise ValueError("First attack or shared cutoff differs from the recorded endpoint.")
-    return attack_ms, cutoff
+    rows = tuple(production_csv_rows(records, matches, expected_status)) if include_production else ()
+    return VerifiedPair(attack_ms, cutoff, rows)
 
 
-def verify_archived_attempt(viewer, summary, seed, attempt, first=False):
+def verify_archived_attempt(viewer, summary, seed, attempt, first=False, include_production=False):
     if attempt["status"] != "incomplete":
         raise ValueError("Archived attempt must be incomplete.")
     if first:
@@ -438,11 +495,10 @@ def verify_archived_attempt(viewer, summary, seed, attempt, first=False):
         if (attempt["observations"] != observations or
                 not any(observation["stopReason"] == "wall_timeout" for observation in observations)):
             raise ValueError("Invalid archived timeout endpoints.")
-    _, cutoff = verify_matrix_pair(viewer, summary, {**attempt, "seed": seed})
-    return cutoff
+    return verify_matrix_pair(viewer, summary, {**attempt, "seed": seed}, include_production)
 
 
-def verify_archived_attempts(viewer, summary, pair):
+def verify_archived_attempts(viewer, summary, pair, include_production=False):
     earlier = pair.get("earlierAttempts", [])
     if not isinstance(earlier, list):
         raise ValueError("Earlier attempts must be an array.")
@@ -455,10 +511,10 @@ def verify_archived_attempts(viewer, summary, pair):
     verified = []
     for label, attempt, first in archives:
         try:
-            cutoff = verify_archived_attempt(viewer, summary, pair["seed"], attempt, first)
+            result = verify_archived_attempt(viewer, summary, pair["seed"], attempt, first, include_production)
         except MATRIX_DATA_ERRORS as error:
             raise ValueError(f"{label}: {error}") from error
-        verified.append((label, cutoff))
+        verified.append((label, result))
     return verified
 
 
@@ -481,12 +537,18 @@ def retry_history(viewer, summary, pair):
                   file=sys.stderr, flush=True)
         else:
             history.append(attempt)
-    # A failed automatic retry can export the same first attempt twice.
-    if (len(history) >= 2 and "retryError" in pair and history[-1] is pair and
-            history[-2] is pair.get("firstAttempt") and
-            [run["sha256"] for run in history[-2]["runs"]] == [run["sha256"] for run in pair["runs"]]):
+    if (len(history) >= 2 and history[-1] is pair and
+            history[-2] is pair.get("firstAttempt") and repeats_first_attempt(pair)):
         history.pop()
     return history
+
+
+def repeats_first_attempt(pair):
+    # A failed automatic retry can export the same first attempt twice.
+    first = pair.get("firstAttempt")
+    return ("retryError" in pair and isinstance(first, dict) and "runs" in first and
+            [run["sha256"] for run in first["runs"]] ==
+            [run["sha256"] for run in pair["runs"]])
 
 
 def parse_matrix_summary(data):
@@ -531,17 +593,27 @@ def format_cutoff(cutoff, provisional=False):
 def verify_matrix(argv):
     parser = argparse.ArgumentParser(description="Verify a saved Bot Observatory matrix without launching OpenRA.")
     parser.add_argument("--verify-matrix", type=Path, required=True, metavar="VIEWER_FOLDER")
-    parser.add_argument("--csv", action="store_true", help="Write one CSV row per pair to standard output")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--csv", action="store_true", help="Write one CSV row per pair to standard output")
+    output.add_argument("--production-csv", action="store_true",
+                        help="Write verified production totals for each recorded run and archived attempt")
     args = parser.parse_args(argv)
     viewer = args.verify_matrix.resolve()
     try:
         summary = read_matrix_summary(viewer)
+        if args.production_csv and summary["opponent"] not in (*BOT_PROFILES, "observatory-fixed"):
+            raise ValueError("The matrix has an unknown opponent profile.")
     except (OSError, KeyError, ValueError) as error:
         parser.exit(1, f"{viewer}: {error}\n")
     pairs, intervals = summary["pairs"], summary["intervals"]
 
-    writer = csv.writer(sys.stdout, lineterminator="\n") if args.csv else None
-    if writer:
+    writer = csv.writer(sys.stdout, lineterminator="\n") if args.csv or args.production_csv else None
+    if args.production_csv:
+        writer.writerow(("map", "seed", "difficulty", "bot", "opponent", "attempt", "attempt_status",
+                         "interval", "endpoint_ms", "stop_reason", "endpoint_exact", "shared_production_ms", "shared_provisional",
+                         "recorded_queued", "recorded_completed", "recorded_paid", "recorded_refunded", "recorded_sample_ms",
+                         "shared_queued", "shared_completed", "shared_paid", "shared_refunded", "shared_sample_ms"))
+    elif args.csv:
         writer.writerow(("map", "seed", "status", "integrity", "interval_a", "interval_b",
                          "first_attack_a_ms", "first_attack_b_ms", "shared_cutoff_ms"))
     seen = set()
@@ -557,31 +629,39 @@ def verify_matrix(argv):
             if (map_name, seed) in seen:
                 raise ValueError("Duplicate map and seed.")
             seen.add((map_name, seed))
-            archived_cutoffs = verify_archived_attempts(viewer, summary, pair)
+            archives = verify_archived_attempts(viewer, summary, pair, args.production_csv)
             if status in {"completed", "incomplete"}:
-                attacks, cutoff = verify_matrix_pair(viewer, summary, pair)
+                result = verify_matrix_pair(viewer, summary, pair, args.production_csv)
                 integrity = "verified"
             elif status in {"pending", "running", "failed", "interrupted"}:
-                attacks, cutoff, integrity = (None, None), None, "no pair"
+                result = VerifiedPair([None, None], None)
+                integrity = "no pair"
             else:
                 raise ValueError("Unknown matrix pair status.")
         except MATRIX_DATA_ERRORS as error:
             print(f"{label}: {error}", file=sys.stderr)
             all_complete = False
-            if writer:
+            if args.csv:
                 writer.writerow((*identity, "invalid", "failed", *intervals, None, None, None))
             continue
 
         all_complete &= status == "completed"
-        if writer:
-            writer.writerow((map_name, seed, status, integrity, *intervals, *attacks, cutoff))
+        if args.production_csv:
+            prefix = (map_name, seed, summary.get("difficulty", DEFAULT_DIFFICULTY),
+                      summary.get("bot", DEFAULT_BOT), summary["opponent"])
+            for attempt, archive in archives:
+                writer.writerows((*prefix, attempt, "incomplete", *row) for row in archive.production_rows)
+            if result.production_rows and not repeats_first_attempt(pair):
+                writer.writerows((*prefix, "Current", status, *row) for row in result.production_rows)
+        elif args.csv:
+            writer.writerow((map_name, seed, status, integrity, *intervals, *result.attack_ms, result.cutoff))
         else:
             detail = integrity
             if integrity == "verified":
-                detail += ", " + format_cutoff(cutoff, provisional=status == "incomplete")
+                detail += ", " + format_cutoff(result.cutoff, provisional=status == "incomplete")
             print(f"{label}: {status} ({detail})")
-            for attempt, archived_cutoff in archived_cutoffs:
-                print(f"  {attempt}: verified, {format_cutoff(archived_cutoff, provisional=True)}")
+            for attempt, archive in archives:
+                print(f"  {attempt}: verified, {format_cutoff(archive.cutoff, provisional=True)}")
     return 0 if all_complete else 1
 
 

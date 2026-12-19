@@ -74,6 +74,20 @@ For the older logs, the last resource sample bounds the comparison.
 `--compare-logs` prints production totals for each recording and, when
 the endpoints differ, totals through the shared production cutoff.
 
+To save the same figures for an entire batch, run the offline verifier:
+
+```sh
+python3 tools/bot-observatory/run-pair.py --verify-matrix path/to/viewer --production-csv > production.csv
+```
+
+The report contains one row per recorded interval, including archived attempts.
+Recorded totals use each log's endpoint, and shared totals use the shorter
+endpoint for that attempt. Times are in milliseconds. The sample columns
+identify when funds were recorded, and blank fields mean the trace or sample
+was unavailable. The verify command still exits with status 1 when a pair is
+unfinished or invalid. A failed retry that shows its original attempt again
+contributes one set of rows for that attempt.
+
 ## Record a cadence pair
 
 On an Observatory checkout the exporter is already integrated. Build directly
