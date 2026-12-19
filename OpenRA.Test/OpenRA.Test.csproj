@@ -13,4 +13,13 @@
 		<PackageReference Include="NUnit.Console" Version="3.19.0" />
 		<PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
 	</ItemGroup>
+
+	<ItemGroup>
+		<None Include="../mods/ra/rules/ai.yaml" Link="ClassicBotRules/ra/ai.yaml" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="../mods/ra-classic/rules/classic-ai.yaml" Link="ClassicBotRules/ra/classic-ai.yaml" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="../mods/cnc/rules/ai.yaml" Link="ClassicBotRules/cnc/ai.yaml" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="../mods/cnc-classic/rules/classic-ai.yaml" Link="ClassicBotRules/cnc/classic-ai.yaml" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="../mods/d2k/rules/ai.yaml" Link="ClassicBotRules/d2k/ai.yaml" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="../mods/d2k-classic/rules/classic-ai.yaml" Link="ClassicBotRules/d2k/classic-ai.yaml" CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
 </Project>

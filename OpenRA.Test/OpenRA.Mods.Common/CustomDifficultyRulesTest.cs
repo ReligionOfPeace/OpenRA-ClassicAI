@@ -10,9 +10,12 @@
 #endregion
 
 // Agentic Gemini 4 Hydrogen High
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using OpenRA.Mods.Common.Traits;
+using OpenRA.Support;
 
 namespace OpenRA.Test
 {
@@ -118,6 +121,40 @@ Presets:
 				"all-players", "human-player", "bot-player", "human-modifier", "bot-modifier",
 				"turtle-modifier", "named-player", "second-condition",
 			]));
+		}
+
+		[TestCase("ra", "rush")]
+		[TestCase("ra", "normal")]
+		[TestCase("ra", "turtle")]
+		[TestCase("ra", "naval")]
+		[TestCase("cnc", "cabal")]
+		[TestCase("cnc", "watson")]
+		[TestCase("cnc", "hal9001")]
+		[TestCase("d2k", "omnius")]
+		[TestCase("d2k", "vidious")]
+		[TestCase("d2k", "gladius")]
+		public void ClassicBotHasOneMcvManagerAtEachDifficulty(string mod, string bot)
+		{
+			var rules = Path.Combine(TestContext.CurrentContext.TestDirectory, "ClassicBotRules", mod);
+			var merged = MiniYaml.Merge([
+				MiniYaml.FromFile(Path.Combine(rules, "ai.yaml")),
+				MiniYaml.FromFile(Path.Combine(rules, "classic-ai.yaml")),
+			]);
+			var difficulty = merged.Single(n => n.Key == "World").Value.NodeWithKey("CustomDifficultyRules");
+			var presets = FieldLoader.Load<CustomDifficultyRulesInfo>(difficulty.Value).Presets;
+			var traits = merged.Single(n => n.Key == "Player").Value.Nodes;
+			var managers = traits.Where(n => n.Key.Split('@')[0] is "McvManagerBotModule" or "McvExpansionManagerBotModule")
+				.Select(n => n.Value.NodeWithKeyOrDefault("RequiresCondition")?.Value.Value)
+				.Select(condition => condition == null ? null : new BooleanExpression(condition)).ToArray();
+			foreach (var preset in presets)
+			{
+				var conditions = new Dictionary<string, int> { [$"enable-{bot}-ai"] = 1 };
+				foreach (var condition in CustomDifficultyPreset.SplitConditions(preset.Value.BotCondition))
+					conditions[condition] = 1;
+
+				Assert.That(managers.Count(condition => condition == null || condition.Evaluate(conditions)),
+					Is.EqualTo(1), $"{mod}, {bot}, {preset.Key}");
+			}
 		}
 
 		[Test]

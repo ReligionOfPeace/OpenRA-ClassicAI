@@ -123,6 +123,11 @@ Player:
 		RequiresCondition: enable-normal-ai && !classic-ai-override
 	McvExpansionManagerBotModule@turtle:
 		RequiresCondition: enable-turtle-ai && !classic-ai-override
+	McvManagerBotModule@classic-easy:
+		RequiresCondition: (enable-rush-ai || enable-normal-ai || enable-turtle-ai) && classic-easy-ai
+		McvTypes: mcv
+		ConstructionYardTypes: fact
+		McvFactoryTypes: weap
 	McvExpansionManagerBotModule@classic-normal:
 		RequiresCondition: (enable-rush-ai || enable-normal-ai || enable-turtle-ai) && classic-normal-ai
 		McvTypes: mcv

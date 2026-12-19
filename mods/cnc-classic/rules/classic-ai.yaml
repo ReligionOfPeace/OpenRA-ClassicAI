@@ -116,6 +116,11 @@ Player:
 		RequiresCondition: enable-cabal-ai && !classic-ai-override
 	McvExpansionManagerBotModule@watson-hal9001:
 		RequiresCondition: (enable-watson-ai || enable-hal9001-ai) && !classic-ai-override
+	McvManagerBotModule@classic-casual:
+		RequiresCondition: (enable-cabal-ai || enable-watson-ai || enable-hal9001-ai) && classic-casual-ai
+		McvTypes: mcv
+		ConstructionYardTypes: fact
+		McvFactoryTypes: weap,afld
 	McvExpansionManagerBotModule@classic-normal:
 		RequiresCondition: (enable-cabal-ai || enable-watson-ai || enable-hal9001-ai) && classic-normal-ai
 		McvTypes: mcv
