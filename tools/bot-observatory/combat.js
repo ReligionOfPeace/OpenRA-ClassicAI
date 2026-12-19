@@ -34,6 +34,8 @@ const combatViewer = (() => {
   const isUnit = unit => unit && whole(unit.id) && label(unit.name) && label(unit.type);
   const unitLabel = unit => unit.name + ' #' + unit.id;
   const duration = value => value.toFixed(2) + ' s';
+  const exactDuration = value => Math.abs(value * 100 - Math.round(value * 100)) < 1e-7
+    ? duration(value) : value.toFixed(3) + ' s';
   const roundUp = time => Math.ceil(time * 100 - 1e-7) / 100;
   const timestep = run => (run.setup.timestepMs ?? 1000 / run.setup.tickRate) / 1000;
   const latestTick = trace => trace?.events.at(-1)?.tick ?? 0;
@@ -119,6 +121,10 @@ const combatViewer = (() => {
     return run.events.reduce((first, event) => event.type === 'attack_order' ? Math.min(first, event.tick) : first, Infinity);
   }
 
+  function hasFirstOrderTrace(model) {
+    return model.trace && Number.isFinite(model.anchor);
+  }
+
   function show(runs, mixingExamples, incompletePair) {
     mixed = mixingExamples;
     provisional = incompletePair || runs.some(run => run.observation?.exact !== true);
@@ -137,7 +143,7 @@ const combatViewer = (() => {
       };
     });
     const available = models.some(model => model.trace);
-    const canAlign = models.some(model => model.trace && Number.isFinite(model.anchor));
+    const canAlign = models.some(hasFirstOrderTrace);
     byId('combat-empty').hidden = available;
     byId('combat-content').hidden = !available;
     clock.options[0].disabled = !canAlign;
@@ -154,7 +160,7 @@ const combatViewer = (() => {
 
     const limiting = covered.filter(model => Math.abs(eventTime(model, model.end) - sharedCutoff) < 1e-7);
     const source = limiting.length === covered.length ? 'both runs' : 'Run ' + (limiting[0].index ? 'B' : 'A');
-    return (provisional ? 'Provisional shared cutoff: ' : 'Shared cutoff: ') + duration(sharedCutoff) + ' after each first attack order, set by ' + source + '.';
+    return (provisional ? 'Provisional shared cutoff: ' : 'Shared cutoff: ') + exactDuration(sharedCutoff) + ' after each first attack order, set by ' + source + '.';
   }
 
   const relative = () => clock.value === 'elapsed';
@@ -197,7 +203,7 @@ const combatViewer = (() => {
   function rebuild(resetPosition = false) {
     const aligned = relative();
     byId('combat-relative').hidden = !aligned;
-    const covered = models.filter(model => model.trace && Number.isFinite(model.anchor));
+    const covered = models.filter(hasFirstOrderTrace);
     sharedCutoff = aligned && covered.length === models.length
       ? Math.min(...covered.map(model => eventTime(model, model.end))) : null;
     sharedWindow.disabled = sharedCutoff === null;
@@ -364,7 +370,8 @@ const combatViewer = (() => {
     const time = inspectTime();
     if (aligned) {
       position.value = time.toFixed(2);
-      slider.setAttribute('aria-valuetext', duration(time) + ' after first attack order');
+      slider.setAttribute('aria-valuetext',
+        (atSharedCutoff ? exactDuration(time) : duration(time)) + ' after first attack order');
     }
     if (!aligned && mixed)
       byId('combat-match-note').textContent = 'Use Inspect at above to inspect both clocks. One run is a simulated example.';
@@ -405,13 +412,19 @@ const combatViewer = (() => {
   clock.addEventListener('change', () => rebuild(true));
   openingOnly.addEventListener('change', () => rebuild());
   filter.addEventListener('change', () => rebuild());
-  sharedWindow.addEventListener('click', () => {
-    if (sharedCutoff === null) return;
+  function jumpToSharedCutoff() {
+    if (!relative() && models.every(hasFirstOrderTrace)) {
+      clock.value = 'elapsed';
+      rebuild();
+    }
+    if (sharedCutoff === null) return false;
     // The slider displays hundredths, but combat events use the recorded boundary.
     slider.value = sharedCutoff.toFixed(2);
     atSharedCutoff = true;
     draw();
-  });
+    return true;
+  }
+  sharedWindow.addEventListener('click', jumpToSharedCutoff);
   slider.addEventListener('input', () => {
     atSharedCutoff = false;
     draw();
@@ -439,5 +452,5 @@ const combatViewer = (() => {
     if (bounds.width) seek((event.clientX - bounds.left) / bounds.width * extent);
   });
 
-  return { example, latestTick, validate, show, renderMatch };
+  return { example, latestTick, validate, show, renderMatch, jumpToSharedCutoff };
 })();

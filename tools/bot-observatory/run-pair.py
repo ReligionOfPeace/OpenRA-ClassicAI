@@ -594,11 +594,31 @@ def matrix_pair_key(pair):
     return map_name, seed
 
 
+def parse_matrix_pair_args(parser, argv):
+    parser.add_argument("--pair", action="append", nargs=2, metavar=("MAP.oramap", "SEED"),
+                        help="Limit the check to a map and seed. Repeat to select multiple pairs.")
+    args = parser.parse_args(argv)
+    if not args.pair:
+        return args, None
+
+    try:
+        selected = {matrix_pair_key({"map": name, "seed": int(seed)}) for name, seed in args.pair}
+    except ValueError as error:
+        parser.error(f"Invalid --pair selection: {error}")
+    if len(selected) != len(args.pair):
+        parser.error("Each --pair selection must be unique.")
+    return args, selected
+
+
+def missing_matrix_pairs(selected, found):
+    return ", ".join(f"{name} seed {seed}" for name, seed in sorted(selected - found))
+
+
 def format_cutoff(cutoff, provisional=False):
     if cutoff is None:
         return "no shared cutoff"
     suffix = " (provisional)" if provisional else ""
-    return f"{cutoff / 1000:.2f} s shared cutoff{suffix}"
+    return f"{format_match_time(cutoff)} shared cutoff{suffix}"
 
 
 def verify_matrix(argv):
@@ -608,7 +628,7 @@ def verify_matrix(argv):
     output.add_argument("--csv", action="store_true", help="Write one CSV row per pair to standard output")
     output.add_argument("--production-csv", action="store_true",
                         help="Write verified production totals for each recorded run and archived attempt")
-    args = parser.parse_args(argv)
+    args, selected = parse_matrix_pair_args(parser, argv)
     viewer = args.verify_matrix.resolve()
     try:
         summary = read_matrix_summary(viewer)
@@ -634,6 +654,8 @@ def verify_matrix(argv):
         identity = (None, None)
         try:
             identity = matrix_pair_key(pair)
+            if selected is not None and identity not in selected:
+                continue
             map_name, seed = identity
             label = f"{map_name} seed {seed}"
             status = pair["status"]
@@ -673,13 +695,18 @@ def verify_matrix(argv):
             print(f"{label}: {status} ({detail})")
             for attempt, archive in archives:
                 print(f"  {attempt}: verified, {format_cutoff(archive.cutoff, provisional=True)}")
+    if selected is not None and (missing := missing_matrix_pairs(selected, seen)):
+        print(f"Missing requested pairs: {missing}.", file=sys.stderr)
+        all_complete = False
     return 0 if all_complete else 1
 
 
-def complete_matrix_pairs(viewer, summary):
+def complete_matrix_pairs(viewer, summary, selected=None):
     pairs = {}
     for pair in summary["pairs"]:
         key = matrix_pair_key(pair)
+        if selected is not None and key not in selected:
+            continue
         name = f"{key[0]} seed {key[1]}"
         if key in pairs or pair["status"] != "completed":
             raise ValueError(f"{name} must occur once and be completed.")
@@ -689,13 +716,16 @@ def complete_matrix_pairs(viewer, summary):
         except MATRIX_DATA_ERRORS as error:
             raise ValueError(f"{name}: {error}") from error
         pairs[key] = pair
+    if selected is not None and (missing := missing_matrix_pairs(selected, pairs.keys())):
+        raise ValueError(f"{viewer}: Missing requested pairs: {missing}.")
     return pairs
 
 
 def compare_matrices(argv):
-    parser = argparse.ArgumentParser(description="Check whether two complete matrices have byte-identical match logs.")
+    parser = argparse.ArgumentParser(description="Check whether recorded matrix pairs have byte-identical match logs.")
     parser.add_argument("--compare-matrices", type=Path, nargs=2, required=True, metavar=("BASELINE", "CANDIDATE"))
-    args = parser.parse_args(argv)
+    parser.add_argument("--details", action="store_true", help="Report which saved JSON fields differ in changed logs")
+    args, selected = parse_matrix_pair_args(parser, argv)
     folders = [folder.resolve() for folder in args.compare_matrices]
     try:
         baseline, candidate = [read_matrix_summary(folder) for folder in folders]
@@ -711,7 +741,7 @@ def compare_matrices(argv):
             changed.append("bot")
         if changed:
             raise ValueError("Matrix settings differ: " + ", ".join(changed))
-        a, b = [complete_matrix_pairs(folder, summary) for folder, summary in zip(folders, (baseline, candidate))]
+        a, b = [complete_matrix_pairs(folder, summary, selected) for folder, summary in zip(folders, (baseline, candidate))]
         if a.keys() != b.keys():
             raise ValueError("The matrices do not contain the same map and seed pairs.")
     except (OSError, KeyError, TypeError, ValueError) as error:
@@ -728,6 +758,19 @@ def compare_matrices(argv):
                 result += (f" ({left['stopReason']} at tick {left['observedThroughTick']} versus "
                            f"{right['stopReason']} at tick {right['observedThroughTick']})")
             print(f"{map_name} seed {seed}, interval {reference['interval']}: {result}")
+            if args.details and not same:
+                try:
+                    first, second = (read_matrix_log(folder, record)
+                                     for folder, record in zip(folders, (reference, comparison)))
+                except MATRIX_DATA_ERRORS as error:
+                    parser.exit(1, f"Could not read comparison details: {error}\n")
+                missing = object()
+                changed_fields = [key for key in sorted(first.keys() | second.keys())
+                                  if first.get(key, missing) != second.get(key, missing)]
+                if changed_fields:
+                    print("  Changed fields: " + ", ".join(changed_fields))
+                else:
+                    print("  JSON values match. The original bytes differ.")
     total = 2 * len(a)
     print(f"{identical}/{total} match logs byte-identical.")
     return 0 if identical == total else 1

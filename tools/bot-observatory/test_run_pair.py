@@ -547,6 +547,23 @@ class MatrixVerificationTests(unittest.TestCase):
             self.assertIn("interval 4: different JSON", output.getvalue())
             self.assertIn("1/2 match logs byte-identical.", output.getvalue())
 
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main([*flags, "--details"]), 1)
+            self.assertIn("JSON values match. The original bytes differ.", output.getvalue())
+
+            decoded = json.loads(data)
+            decoded["label"] = "Changed match label"
+            decoded["testMarker"] = None
+            data = json.dumps(decoded).encode("utf-8")
+            log.write_bytes(data)
+            record["sha256"] = hashlib.sha256(data).hexdigest()
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main([*flags, "--details"]), 1)
+            self.assertIn("Changed fields: label, testMarker", output.getvalue())
+
             manifest["difficulty"] = "classic-hard"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             errors = io.StringIO()
@@ -562,6 +579,54 @@ class MatrixVerificationTests(unittest.TestCase):
                 main(flags)
             self.assertEqual(result.exception.code, 1)
             self.assertIn("Matrix settings differ: bot", errors.getvalue())
+
+    def test_verifies_and_exports_only_requested_pairs(self):
+        self.summary["pairs"].append({"map": "blitz.oramap", "seed": 7, "status": "running"})
+        code, output, errors = self.verify("--pair", "warwind.oramap", "42", "--production-csv")
+        self.assertEqual((code, errors), (0, ""))
+        rows = list(csv.DictReader(io.StringIO(output)))
+        self.assertEqual([(row["map"], row["seed"]) for row in rows], [("warwind.oramap", "42")] * 2)
+
+        code, output, errors = self.verify("--pair", "blitz.oramap", "7")
+        self.assertEqual((code, errors), (1, ""))
+        self.assertEqual(output.strip(), "blitz.oramap seed 7: running (no pair)")
+
+        code, output, errors = self.verify("--pair", "ore-gardens.oramap", "43")
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("Missing requested pairs: ore-gardens.oramap seed 43", errors)
+
+    def test_compares_selected_pairs_in_different_or_unfinished_matrices(self):
+        self.assertEqual(self.verify()[0], 0)
+        with TemporaryDirectory() as directory:
+            candidate = Path(directory) / "viewer"
+            shutil.copytree(self.viewer, candidate)
+            manifest = candidate / "summary.json"
+            summary = json.loads(manifest.read_bytes())
+            extra = {"map": "blitz.oramap", "seed": 7, "status": "running"}
+            summary["pairs"].append(extra)
+            manifest.write_text(json.dumps(summary), encoding="utf-8")
+            flags = ["--compare-matrices", str(self.viewer), str(candidate)]
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main([*flags, "--pair", "warwind.oramap", "42"]), 0)
+            self.assertIn("2/2 match logs byte-identical.", output.getvalue())
+            for options, expected in [
+                ([], "must occur once and be completed"),
+                (["--pair", "blitz.oramap", "7"], "Missing requested pairs"),
+                (["--pair", "blitz.oramap", "invalid"], "Invalid --pair selection"),
+                (["--pair", "warwind.oramap", "42"] * 2, "must be unique"),
+            ]:
+                errors = io.StringIO()
+                with redirect_stderr(errors), self.assertRaises(SystemExit):
+                    main([*flags, *options])
+                self.assertIn(expected, errors.getvalue())
+
+            summary["pairs"].append(summary["pairs"][0])
+            manifest.write_text(json.dumps(summary), encoding="utf-8")
+            errors = io.StringIO()
+            with redirect_stderr(errors), self.assertRaises(SystemExit):
+                main([*flags, "--pair", "warwind.oramap", "42"])
+            self.assertIn("must occur once and be completed", errors.getvalue())
 
     def test_retry_archives_verified_source_logs_and_reruns_damaged_sources(self):
         record = self.pair["runs"][1]

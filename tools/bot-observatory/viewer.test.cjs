@@ -19,9 +19,13 @@ class Element {
   prepend(...nodes) { this.children.unshift(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
   querySelectorAll() { return []; }
-  setAttribute() {}
+  attributes = new Map();
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name) { this.attributes.delete(name); }
   getBoundingClientRect() { return { width: 0, height: 0 }; }
   getContext() { return null; }
+  focus() { this.focused = true; }
   addEventListener(event, listener) { this.listeners.set(event, listener); }
   createTHead() { return this.insertRow(); }
   createTBody() { return this.insertRow(); }
@@ -242,6 +246,8 @@ test('shared cutoff uses the exact observation tick before rounding its display'
 
   ui.byId('combat-shared-window').listeners.get('click')();
   assert.equal(ui.byId('combat-position').value, '2.10');
+  assert.match(ui.byId('combat-shared-note').contents, /Shared cutoff: 2\.103 s/);
+  assert.equal(ui.byId('combat-time').getAttribute('aria-valuetext'), '2.103 s after first attack order');
   const [shortRun, longRun] = ui.byId('combat-summaries').children;
   assert.match(shortRun.contents, /1 tracked loss /);
   assert.match(longRun.contents, /0 tracked losses /);
@@ -363,6 +369,11 @@ test('matrix picker loads completed pairs and excludes unavailable entries', asy
   assert.match(ui.byId('status').contents, /Two imported runs/);
   assert.match(ui.byId('comparison').contents, /Matrix Run B/);
   assert.equal(ui.byId('matrix-status').contents, 'Loaded a.json and b.json.');
+  const currentButton = ui.byId('matrix-rows').children[1].children[2].children.at(-1);
+  const back = ui.byId('combat-matrix-return');
+  back.listeners.get('click')();
+  assert.equal(currentButton.focused, true);
+  assert.equal(ui.byId('matrix-overview').open, true);
 
   summary.pairs[1].commonFollowUpMs += 20;
   await folder.listeners.get('change')();
@@ -403,6 +414,49 @@ test('matrix picker loads completed pairs and excludes unavailable entries', asy
   assert.match(ui.byId('comparison').contents, /Matrix Run B/);
 });
 
+test('matrix imports verify the opponent, intervals, random stream, and tick limit', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const a = ui.sample();
+  Object.assign(a.setup, {timestepMs: 40, opponent: 'normal/russia/2', botRandomSeed: -43});
+  const b = {...a, label: 'Matched controls B', setup: {...a.setup, botTickInterval: 4}};
+  const runs = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval,
+    observation: run.observation,
+    firstAttackTick: 1800,
+    firstAttackMs: 72000,
+  }));
+  const pair = {status: 'completed', map: 'warwind.oramap', seed: 42, commonFollowUpMs: 28000, runs};
+  const summary = {version: 1, pairs: [pair], opponent: 'normal', intervals: [2, 4],
+    isolatedBotRandom: true, maxTicks: 2500};
+
+  async function open(overrides = {}) {
+    folder.files = [matrixFile('summary.json', {...summary, ...overrides}), matrixFile('a.json', a), matrixFile('b.json', b)];
+    await folder.listeners.get('change')();
+    selector.value = '0';
+    await selector.listeners.get('change')();
+    return ui.byId('matrix-status').contents;
+  }
+
+  assert.match(await open(), /Loaded a.json and b.json/);
+  for (const [overrides, error] of [
+    [{opponent: 'turtle'}, /opponent differs/],
+    [{intervals: [4, 2]}, /pair intervals differ/],
+    [{isolatedBotRandom: false}, /bot random stream differs/],
+    [{maxTicks: 2600}, /simulation tick limit differs/],
+  ]) {
+    assert.match(await open(overrides), error);
+    assert.match(ui.byId('comparison').contents, /Matched controls B/);
+  }
+
+  b.label = 'Mismatched lobby settings B';
+  b.setup.lobbyOptions = {gamespeed: 'normal'};
+  assert.match(await open(), /different recorded controls: lobby option gamespeed/);
+  assert.match(ui.byId('comparison').contents, /Matched controls B/);
+});
+
 test('an incomplete matrix pair opens both logs with a provisional cutoff', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
@@ -430,14 +484,31 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
   assert.match(selector.contents, /Incomplete · 28\.00 s provisional cutoff/);
   assert.match(ui.byId('matrix-rows').contents, /4 ticks · Wall-clock timeout · checkpoint 2,500/);
   assert.equal(ui.byId('matrix-rows').children[0].children.at(-1).contents, '100.00 s (provisional)');
-  selector.value = '0';
-  await selector.listeners.get('change')();
+  const cells = ui.byId('matrix-rows').children[0].children;
+  await cells.at(-2).children[0].listeners.get('click')();
   assert.match(ui.byId('matrix-status').contents, /Incomplete pair.*Loaded a.json and b.json/);
   const jump = ui.byId('combat-shared-window');
   assert.equal(jump.contents, 'Jump to provisional cutoff');
   assert.match(ui.byId('combat-shared-note').contents, /Provisional shared cutoff: 28\.00 s/);
-  jump.listeners.get('click')();
   assert.equal(ui.byId('combat-time').value, '28.00');
+  assert.equal(ui.byId('combat-title').focused, true);
+
+  const clock = ui.byId('combat-clock');
+  clock.value = 'match';
+  clock.listeners.get('change')();
+  assert.equal(jump.disabled, true);
+  await cells.at(-2).children[0].listeners.get('click')();
+  assert.equal(clock.value, 'elapsed');
+  assert.equal(ui.byId('combat-time').value, '28.00');
+
+  await cells.at(-1).children[0].listeners.get('click')();
+  assert.equal(ui.byId('economy-position').value, '100.00');
+  assert.equal(ui.byId('economy-title').focused, true);
+  const back = ui.byId('economy-matrix-return');
+  assert.equal(back.hidden, false);
+  back.listeners.get('click')();
+  assert.equal(cells.at(-1).children[0].focused, true);
+  assert.equal(ui.byId('matrix-overview').open, true);
 
   entry.commonProductionMs = 100020;
   await folder.listeners.get('change')();
@@ -453,6 +524,20 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
   await selector.listeners.get('change')();
   assert.match(ui.byId('matrix-status').contents, /completed pair needs exact observation endpoints/);
   assert.equal(jump.contents, 'Jump to provisional cutoff');
+
+  b.observation.exact = true;
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /pair status differs from the recorded stop reasons/);
+
+  entry.status = 'incomplete';
+  b.observation.stopReason = 'tick_limit';
+  b.observation.exact = false;
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /planned stop needs an exact observation endpoint/);
 
   b.observation.exact = true;
   b.observation.stopReason = a.observation.stopReason;
@@ -485,8 +570,13 @@ test('the first attempt is selectable during a retry and opens beside the final 
   await folder.listeners.get('change')();
   assert.equal(selector.children.length, 2);
   assert.match(selector.contents, /First attempt · Incomplete · 28\.00 s provisional cutoff/);
-  selector.value = '0';
-  await selector.listeners.get('change')();
+  const firstButton = ui.byId('matrix-rows').children[0].children[2].children.at(-1);
+  assert.equal(firstButton.contents, 'Open pair');
+  assert.match(firstButton.getAttribute('aria-label'), /First attempt/);
+  assert.equal(ui.byId('matrix-rows').children[1].children[2].children.length, 0);
+  await firstButton.listeners.get('click')();
+  assert.equal(selector.value, '0');
+  assert.equal(firstButton.getAttribute('aria-current'), 'true');
   assert.match(ui.byId('matrix-status').contents, /First attempt.*Incomplete pair/);
 
   entry.status = 'completed';
@@ -495,8 +585,14 @@ test('the first attempt is selectable during a retry and opens beside the final 
   folder.files.push(matrixFile('retry/a.json', a), matrixFile('retry/b.json', b));
   await folder.listeners.get('change')();
   assert.equal(selector.children.length, 3);
+  const rows = ui.byId('matrix-rows');
+  const archived = rows.children[0].children[2].children.at(-1);
+  const retry = rows.children[1].children[2].children.at(-1);
+  await archived.listeners.get('click')();
   selector.value = '1';
   await selector.listeners.get('change')();
+  assert.equal(retry.getAttribute('aria-current'), 'true');
+  assert.equal(archived.getAttribute('aria-current'), null);
   assert.match(ui.byId('matrix-status').contents, /Retry.*Loaded/);
   assert.equal(ui.byId('combat-shared-window').contents, 'Jump to shared cutoff');
 
@@ -508,6 +604,55 @@ test('the first attempt is selectable during a retry and opens beside the final 
   selector.value = '0';
   await selector.listeners.get('change')();
   assert.match(ui.byId('matrix-status').contents, /Source attempt.*Incomplete pair/);
+});
+
+test('refreshing a live retry keeps the verified attempt and its current clock', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const timeout = {...b, observation: {...b.observation, stopReason: 'wall_timeout', exact: false}};
+  const record = (log, run) => ({
+    log, interval: run.setup.botTickInterval, observation: run.observation,
+    firstAttackTick: 1800, firstAttackMs: 72000,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  });
+  const archived = {status: 'incomplete', commonFollowUpMs: 28000,
+    runs: [record('archive/a.json', a), record('archive/b.json', timeout)]};
+  const entry = {status: 'running', map: 'blitz.oramap', seed: 42, firstAttempt: archived};
+  const summary = {version: 1, pairs: [entry]};
+  const archiveFiles = [matrixFile('archive/a.json', a), matrixFile('archive/b.json', timeout)];
+  folder.files = [matrixFile('summary.json', summary), ...archiveFiles];
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /First attempt.*Log checksums verified/);
+  const combat = ui.byId('combat-time');
+  combat.value = '5.00';
+  combat.listeners.get('input')();
+
+  delete entry.firstAttempt;
+  entry.sourceAttempt = archived;
+  Object.assign(entry, {status: 'completed', commonFollowUpMs: 28000, runs: [
+    record('final/a.json', a), record('final/b.json', b),
+  ]});
+  folder.files = [matrixFile('summary.json', summary), ...archiveFiles,
+    matrixFile('final/a.json', a), matrixFile('final/b.json', b)];
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.equal(selector.value, '0');
+  assert.equal(combat.value, '5.00');
+  assert.match(selector.contents, /Retry/);
+  assert.equal(ui.byId('matrix-rows').children[0].children[2].children.at(-1).getAttribute('aria-current'), 'true');
+
+  const updatedB = {...timeout, label: 'Changed file'};
+  folder.files[2] = matrixFile('archive/b.json', updatedB);
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs/);
+  assert.equal(selector.value, '');
+  assert.equal(combat.value, '5.00');
 });
 
 test('earlier attempts stay ordered and keep their own cutoff after repeated resumes', async () => {
@@ -633,8 +778,9 @@ test('matrix checksums use the original bytes and reject changed logs', async ()
 
   folder.files[2].arrayBuffer = async () => new TextEncoder().encode(JSON.stringify(b) + ' ').buffer;
   await folder.listeners.get('change')();
-  selector.value = '0';
-  await selector.listeners.get('change')();
+  const openPair = ui.byId('matrix-rows').children[0].children[2].children.at(-1);
+  await openPair.listeners.get('click')();
+  assert.equal(openPair.getAttribute('aria-current'), null);
   assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs for b.json/);
   assert.match(ui.byId('comparison').contents, /Verified Run B/);
 
@@ -666,15 +812,14 @@ test('matrix import leaves the previous comparison intact when one log is invali
   assert.match(ui.byId('matrix-status').contents, /previous comparison is still shown/);
 });
 
-test('a manual import takes precedence over a pending matrix selection', async () => {
+test('a manual import takes precedence over a pending batch cutoff jump', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
-  const selector = ui.byId('matrix-pair');
   const sample = ui.sample();
   let finish;
   folder.files = [
     matrixFile('summary.json', {version: 1, pairs: [
-      {status: 'completed', map: 'blitz.oramap', seed: 42, runs: [
+      {status: 'completed', map: 'blitz.oramap', seed: 42, commonFollowUpMs: 28000, runs: [
         {log: 'a.json', interval: 2}, {log: 'b.json', interval: 4},
       ]},
     ]}),
@@ -685,13 +830,14 @@ test('a manual import takes precedence over a pending matrix selection', async (
     },
   ];
   await folder.listeners.get('change')();
-  selector.value = '0';
-  const pending = selector.listeners.get('change')();
+  const action = ui.byId('matrix-rows').children[0].children.at(-2).children[0];
+  const pending = action.listeners.get('click')();
   await ui.load({...sample, label: 'Manual Run A'});
   finish(JSON.stringify({...sample, setup: {...sample.setup, botTickInterval: 4}, label: 'Pending matrix B'}));
   await pending;
   assert.match(ui.byId('comparison').contents, /Manual Run A/);
   assert.doesNotMatch(ui.byId('comparison').contents, /Pending matrix/);
+  assert.equal(ui.byId('combat-title').focused, undefined);
 });
 
 

@@ -63,6 +63,8 @@ const stopReasons = {
   script_error: 'Map script failed',
 };
 
+const plannedStops = new Set(['match_ended', 'milestones_complete', 'tick_limit', 'objectives_resolved']);
+
 const samples = [
   sampleRun('Run A', 2, [625, 1100, 1800, 2100]),
   sampleRun('Run B', 4, [625, 1100, 2010, 2360]),
@@ -183,12 +185,15 @@ const matrixStatus = document.querySelector('#matrix-status');
 const matrixOverview = document.querySelector('#matrix-overview');
 const matrixContext = document.querySelector('#matrix-context');
 const matrixRows = document.querySelector('#matrix-rows');
+const matrixReturnButtons = ['combat', 'economy'].map(kind => document.querySelector('#' + kind + '-matrix-return'));
 const runs = [...samples];
 let usingExample = [true, true];
 const loadVersions = [0, 0];
 const loadErrors = ['', ''];
 let matrixVersion = 0;
 let matrixPairs = [];
+let activeMatrixPair = null;
+let matrixCutoffOrigin = null;
 let incompletePair = false;
 
 function renderTracks() {
@@ -238,11 +243,15 @@ function observationSummary(run) {
   return stopReasons[observation.stopReason] + ' · ' + coverage + ' tick ' + tick + ' (' + time + ' s)';
 }
 
-function render() {
-  const differences = setupDifferences(runs[0].setup, runs[1].setup);
-  if (runs[0].observation?.tickLimit !== runs[1].observation?.tickLimit) {
+function runControlDifferences(a, b) {
+  const differences = setupDifferences(a.setup, b.setup);
+  if (a.observation?.tickLimit !== b.observation?.tickLimit)
     differences.push('configured simulation tick limit');
-  }
+  return differences;
+}
+
+function render() {
+  const differences = runControlDifferences(...runs);
   const source = usingExample.every(Boolean) ? 'Simulated example data.' :
     usingExample.some(Boolean) ? 'One example run and one imported run.' : 'Two imported runs.';
   let controls = ' Recorded control settings match.';
@@ -308,6 +317,7 @@ inputs.forEach((input, index) => {
     if (!file) return;
     if (matrixPair.value) matrixStatus.textContent = '';
     matrixPair.value = '';
+    setActiveMatrixPair(null);
     const version = ++loadVersions[index];
     try {
       const run = validateRun(JSON.parse(await file.text()));
@@ -328,7 +338,7 @@ inputs.forEach((input, index) => {
 
 function matrixTime(milliseconds) {
   return Number.isSafeInteger(milliseconds) && milliseconds >= 0
-    ? (milliseconds / 1000).toFixed(2) + ' s' : '';
+    ? (milliseconds / 1000).toFixed(milliseconds % 10 ? 3 : 2) + ' s' : '';
 }
 
 const matrixStates = new Map([
@@ -339,6 +349,21 @@ const matrixStates = new Map([
   ['running', 'Recording'],
   ['pending', 'Pending'],
 ]);
+
+function setActiveMatrixPair(pair) {
+  activeMatrixPair?.button.removeAttribute('aria-current');
+  activeMatrixPair = pair;
+  matrixCutoffOrigin = null;
+  activeMatrixPair?.button.setAttribute('aria-current', 'true');
+  for (const button of matrixReturnButtons) button.hidden = !pair;
+}
+
+for (const button of matrixReturnButtons) {
+  button.addEventListener('click', () => {
+    matrixOverview.open = true;
+    (matrixCutoffOrigin ?? activeMatrixPair?.button)?.focus();
+  });
+}
 
 function renderBatchRow(entry, map, available, attempt) {
   const row = document.createElement('tr');
@@ -374,28 +399,65 @@ function renderBatchRow(entry, map, available, attempt) {
   const cutoffText = cutoff
     ? cutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
     : entry.status === 'completed' || entry.status === 'incomplete' ? 'Unavailable' : '—';
-  cell(row, 'td', cutoffText);
+  const combatCell = cell(row, 'td', cutoffText);
   const productionMs = entry.commonProductionMs;
-  const productionCutoff = Number.isSafeInteger(productionMs) && productionMs >= 0
-    ? (productionMs / 1000).toFixed(productionMs % 10 ? 3 : 2) + ' s' : '';
-  cell(row, 'td', productionCutoff
+  const productionCutoff = matrixTime(productionMs);
+  const productionCell = cell(row, 'td', productionCutoff
     ? productionCutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
     : productionMs === null ? 'Unavailable' : '—');
+  return {statusCell, combatCell, productionCell,
+    hasCombatCutoff: Boolean(cutoff), hasProductionCutoff: Boolean(productionCutoff)};
 }
 
 function addMatrixPair(entry, map, attempt, files, controls) {
   const pairFiles = Array.isArray(entry.runs) ? entry.runs.map(run => files.get(run?.log)) : [];
   const available = pairFiles.length === 2 && pairFiles.every(Boolean);
-  renderBatchRow(entry, map, available, attempt);
+  const row = renderBatchRow(entry, map, available, attempt);
 
   const incomplete = entry.status === 'incomplete';
   if ((!incomplete && entry.status !== 'completed') || !available) return;
   const cutoff = matrixTime(entry.commonFollowUpMs);
   const coverage = cutoff ? cutoff + (incomplete ? ' provisional cutoff' : ' shared cutoff') : 'No shared cutoff';
-  const label = [map + ' · seed ' + entry.seed, attempt, incomplete ? 'Incomplete' : '', coverage]
-    .filter(Boolean).join(' · ');
-  cell(matrixPair, 'option', label).value = String(matrixPairs.length);
-  matrixPairs.push({entry, files: pairFiles, controls, attempt});
+  const attemptLabel = [map + ' · seed ' + entry.seed, attempt].filter(Boolean).join(' · ');
+  const label = [attemptLabel, incomplete ? 'Incomplete' : '', coverage].filter(Boolean).join(' · ');
+  const value = String(matrixPairs.length);
+  cell(matrixPair, 'option', label).value = value;
+  const button = cell(row.statusCell, 'button', 'Open pair');
+  button.type = 'button';
+  button.className = 'matrix-open-pair';
+  button.setAttribute('aria-label', 'Open pair · ' + label);
+  const pair = {entry, files: pairFiles, controls, map, attempt, button, value};
+  matrixPairs.push(pair);
+  function open() {
+    if (matrixPairs[Number(value)] !== pair) return;
+    if (activeMatrixPair === pair && matrixPair.value === value) {
+      matrixStatus.textContent = pair.statusMessage;
+      return true;
+    }
+    matrixPair.value = value;
+    return loadMatrixPair();
+  }
+  button.addEventListener('click', open);
+
+  function addCutoffAction(parent, kind, jump, headingId) {
+    const caption = parent.textContent;
+    parent.textContent = '';
+    const cutoffButton = cell(parent, 'button', caption);
+    cutoffButton.type = 'button';
+    cutoffButton.className = 'matrix-cutoff';
+    cutoffButton.setAttribute('aria-label', 'Open ' + kind + ' cutoff · ' + attemptLabel + ' · ' + caption);
+    cutoffButton.addEventListener('click', async () => {
+      if (!await open() || activeMatrixPair !== pair || matrixPair.value !== value || !jump()) return;
+      matrixCutoffOrigin = cutoffButton;
+      const heading = document.querySelector('#' + headingId);
+      heading.tabIndex = -1;
+      heading.focus();
+    });
+  }
+  if (row.hasCombatCutoff)
+    addCutoffAction(row.combatCell, 'combat', combatViewer.jumpToSharedCutoff, 'combat-title');
+  if (row.hasProductionCutoff)
+    addCutoffAction(row.productionCell, 'production', economyViewer.jumpToSharedCutoff, 'economy-title');
 }
 
 matrixFolder.addEventListener('click', () => {
@@ -405,6 +467,9 @@ matrixFolder.addEventListener('click', () => {
 
 matrixFolder.addEventListener('change', async () => {
   const version = ++matrixVersion;
+  const previous = activeMatrixPair?.checksumsVerified ? activeMatrixPair : null;
+  const previousVersions = [...loadVersions];
+  setActiveMatrixPair(null);
   matrixPairs = [];
   matrixPicker.hidden = true;
   matrixOverview.hidden = true;
@@ -431,7 +496,18 @@ matrixFolder.addEventListener('change', async () => {
     const bot = summary.bot === undefined ? 'rush' : summary.bot;
     if (!botProfiles.includes(bot) || (summary.opponent === 'observatory-fixed' && bot !== 'rush'))
       throw new Error('Invalid recorded bot profile in the matrix summary.');
-    const controls = {bot, difficulty, stopAtObjectives: summary.stopAtObjectives ?? false};
+    const {intervals, opponent, isolatedBotRandom, maxTicks} = summary;
+    if (intervals !== undefined && (!Array.isArray(intervals) || intervals.length !== 2 ||
+        intervals.some(interval => !Number.isSafeInteger(interval) || interval < 1) || intervals[0] === intervals[1]))
+      throw new Error('The matrix summary has invalid bot intervals.');
+    if (opponent !== undefined && (typeof opponent !== 'string' || !opponent.trim()))
+      throw new Error('The matrix summary has an invalid opponent.');
+    if (isolatedBotRandom !== undefined && typeof isolatedBotRandom !== 'boolean')
+      throw new Error('The matrix summary has an invalid bot random stream setting.');
+    if (maxTicks !== undefined && (!Number.isSafeInteger(maxTicks) || maxTicks < 0))
+      throw new Error('The matrix summary has an invalid simulation tick limit.');
+    const controls = {bot, difficulty, stopAtObjectives: summary.stopAtObjectives ?? false,
+      intervals, opponent, isolatedBotRandom, maxTicks};
     if (version !== matrixVersion) return;
 
     matrixPair.replaceChildren();
@@ -478,10 +554,46 @@ matrixFolder.addEventListener('change', async () => {
     matrixStatus.textContent = matrixPairs.length
       ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
       : 'This folder has no recorded pairs with both logs.';
+
+    if (previous && previousVersions.every((value, index) => value === loadVersions[index])) {
+      const matches = matrixPairs.filter(({entry, map}) => map === previous.map &&
+        entry.seed === previous.entry.seed && entry.status === previous.entry.status &&
+        entry.runs.every((run, index) => run.sha256 === previous.entry.runs[index].sha256));
+      if (matches.length === 1) {
+        matrixPair.value = matches[0].value;
+        await loadMatrixPair(true);
+      }
+    }
   } catch (failure) {
     if (version === matrixVersion) matrixStatus.textContent = failure.message;
   }
 });
+
+function checkMatrixControls(entry, loaded, controls) {
+  if (loaded.some((run, index) => run.setup.seed !== entry.seed ||
+      run.setup.mapUid !== entry.runs[index].mapUid || run.setup.botTickInterval !== entry.runs[index].interval))
+    throw new Error('The logs do not match the matrix seed, map, or bot intervals.');
+  if (loaded.some(run => (run.setup.stopAtObjectives ?? false) !== controls.stopAtObjectives))
+    throw new Error('The objective-stopping setting differs from the matrix summary.');
+  if (loaded.some(run => run.setup.difficulty !== controls.difficulty))
+    throw new Error('The Classic difficulty differs from the matrix summary.');
+  if (loaded.some(run => (run.setup.botType ?? 'rush') !== controls.bot))
+    throw new Error('The recorded bot profile differs from the matrix summary.');
+  if (controls.intervals && entry.runs.some((record, index) => record.interval !== controls.intervals[index]))
+    throw new Error('The pair intervals differ from the matrix summary.');
+  if (controls.opponent !== undefined && loaded.some(run => run.setup.opponent !== controls.opponent + '/russia/2'))
+    throw new Error('The opponent differs from the matrix summary.');
+  if (controls.isolatedBotRandom !== undefined) {
+    const expected = controls.isolatedBotRandom ? -entry.seed - 1 : undefined;
+    if (loaded.some(run => run.setup.botRandomSeed !== expected))
+      throw new Error('The bot random stream differs from the matrix summary.');
+  }
+  if (controls.maxTicks !== undefined && loaded.some(({observation}) => !observation ||
+      (observation.tickLimit ?? 0) !== controls.maxTicks ||
+      (observation.stopReason === 'tick_limit' && observation.observedThroughTick !== controls.maxTicks) ||
+      (controls.maxTicks > 0 && observation.observedThroughTick > controls.maxTicks)))
+    throw new Error('The simulation tick limit differs from the matrix summary.');
+}
 
 function checkMatrixTiming(entry, loaded) {
   const followUps = loaded.map((run, index) => {
@@ -510,6 +622,19 @@ function checkMatrixTiming(entry, loaded) {
   }
 }
 
+function checkMatrixOutcome(entry, loaded, controls) {
+  const observations = loaded.map(run => run.observation);
+  if (entry.status === 'completed' && observations.some(observation => !observation.exact))
+    throw new Error('A completed pair needs exact observation endpoints.');
+  if (observations.some(observation => plannedStops.has(observation.stopReason) && !observation.exact))
+    throw new Error('A planned stop needs an exact observation endpoint.');
+
+  const completed = observations.every(({stopReason}) => controls.opponent === 'observatory-fixed'
+    ? stopReason === 'tick_limit' : plannedStops.has(stopReason));
+  if (completed !== (entry.status === 'completed'))
+    throw new Error('The pair status differs from the recorded stop reasons.');
+}
+
 async function readMatrixRun(file, record) {
   if (record.sha256 === undefined)
     return {run: validateRun(JSON.parse(await file.text())), checksumVerified: false};
@@ -526,8 +651,9 @@ async function readMatrixRun(file, record) {
   return {run: validateRun(JSON.parse(new TextDecoder().decode(bytes))), checksumVerified: true};
 }
 
-matrixPair.addEventListener('change', async () => {
+async function loadMatrixPair(preserveView = false) {
   if (!matrixPair.value) {
+    setActiveMatrixPair(null);
     for (const index of loadVersions.keys()) ++loadVersions[index];
     matrixStatus.textContent = '';
     return;
@@ -543,43 +669,43 @@ matrixPair.addEventListener('change', async () => {
     const results = await Promise.all(files.map((file, index) => readMatrixRun(file, entry.runs[index])));
     const loaded = results.map(result => result.run);
     if (!isCurrent()) return;
-    if (loaded.some((run, index) => run.setup.seed !== entry.seed ||
-        run.setup.mapUid !== entry.runs[index].mapUid || run.setup.botTickInterval !== entry.runs[index].interval))
-      throw new Error('The logs do not match the matrix seed, map, or bot intervals.');
-    if (loaded.some(run => (run.setup.stopAtObjectives ?? false) !== controls.stopAtObjectives))
-      throw new Error('The objective-stopping setting differs from the matrix summary.');
-    if (loaded.some(run => run.setup.difficulty !== controls.difficulty))
-      throw new Error('The Classic difficulty differs from the matrix summary.');
-    if (loaded.some(run => (run.setup.botType ?? 'rush') !== controls.bot))
-      throw new Error('The recorded bot profile differs from the matrix summary.');
+    checkMatrixControls(entry, loaded, controls);
+    const differences = runControlDifferences(...loaded);
+    if (differences.length)
+      throw new Error('The pair uses different recorded controls: ' + differences.join(', ') + '.');
     checkMatrixTiming(entry, loaded);
-    if (entry.status === 'completed' && loaded.some(run => !run.observation.exact))
-      throw new Error('A completed pair needs exact observation endpoints.');
+    checkMatrixOutcome(entry, loaded, controls);
     for (const [index, run] of loaded.entries()) {
       runs[index] = run;
       inputs[index].value = '';
       loadErrors[index] = '';
     }
     usingExample = [false, false];
+    setActiveMatrixPair(pair);
     incompletePair = entry.status === 'incomplete';
+    pair.checksumsVerified = results.every(result => result.checksumVerified);
     const retryStatus = typeof entry.retryError === 'string' ? 'Retry failed. Showing the first attempt. ' : '';
-    matrixStatus.textContent = (attempt ? attempt + '. ' : '') + (incompletePair ? 'Incomplete pair. ' : '') + retryStatus +
+    pair.statusMessage = (attempt ? attempt + '. ' : '') + (incompletePair ? 'Incomplete pair. ' : '') + retryStatus +
       'Loaded ' + files.map(file => file.name).join(' and ') + '.' +
-      (results.every(result => result.checksumVerified) ? ' Log checksums verified.' :
+      (pair.checksumsVerified ? ' Log checksums verified.' :
         entry.runs.some(record => record.sha256) && !globalThis.crypto?.subtle
           ? ' Checksum verification unavailable in this browser.' : '');
-    render();
+    matrixStatus.textContent = pair.statusMessage;
+    if (!preserveView || !pair.checksumsVerified) render();
+    return true;
   } catch (failure) {
     if (isCurrent()) {
-      matrixPair.value = '';
+      matrixPair.value = activeMatrixPair?.value ?? '';
       matrixStatus.textContent = 'Could not load the pair. ' + failure.message + ' The previous comparison is still shown.';
     }
   }
-});
+}
+matrixPair.addEventListener('change', () => loadMatrixPair());
 
 document.querySelector('#reset').addEventListener('click', () => {
   if (matrixPair.value) matrixStatus.textContent = '';
   matrixPair.value = '';
+  setActiveMatrixPair(null);
   inputs.forEach((input, index) => {
     ++loadVersions[index];
     input.value = '';

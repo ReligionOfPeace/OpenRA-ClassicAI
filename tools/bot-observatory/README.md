@@ -210,9 +210,13 @@ folder. The `viewer` subfolder contains only the comparison summary and
 match logs. Its `summary.json` updates after every pair and records the build
 hashes, run endpoints, first attack times, shared cutoff, and log locations.
 In the browser viewer, choose the `viewer` subfolder and select a recorded pair
-to open both logs together. Expand **Batch results** to inspect first attack
-times, each run's endpoint, shared combat and production cutoffs, and the
-status of pairs that are still recording or could not be loaded. Combat
+to open both logs together. Expand **Batch results** and use **Open pair**
+to load an available attempt directly from its row. The row button marks
+the attempt currently loaded. Select a cutoff value in that row to load the
+pair and jump there. **Back to Batch results** returns to the cutoff control
+that opened the comparison or to **Open pair** for the current attempt.
+The table shows first attack times, each run's endpoint, shared combat and
+production cutoffs, and the status of pairs still recording or unavailable. Combat
 coverage is measured after each first attack order. Production coverage
 uses the shared match clock. Older manifests show a dash in the production
 column. Opening a pair derives production coverage from its logs and
@@ -221,9 +225,16 @@ can be opened from the same picker. Its combat comparison uses the recorded
 coverage and marks the shared cutoff as provisional. If either first attack
 is missing, the jump button stays disabled. The viewer checks SHA-256 log
 checksums when the manifest supplies them and the browser supports local
-cryptography. **Log checksums verified** confirms both files matched their
-manifest. Use the command-line verifier when browser checksum verification
-is unavailable. Re-select the same folder to read a newer manifest.
+cryptography. It also checks the logged intervals, opponent, random stream,
+and tick limit against those fields when the manifest provides them. Both
+logs must agree on the remaining recorded controls, including lobby options.
+A pair's status must agree with the recorded stop reasons. **Log checksums
+verified** confirms both files matched their manifest. Use the command-line
+verifier when browser checksum verification is unavailable. Re-select the
+same folder to read a newer manifest. When
+the new manifest contains the currently selected attempt with the same
+verified log hashes, both clocks keep their positions and the new results
+become available in the table and picker.
 
 A completed pair may still have a null cutoff if either first attack was
 unobserved. A failed pair leaves its logs in place, and the remaining pairs
@@ -281,7 +292,9 @@ python3 tools/bot-observatory/run-pair.py --verify-matrix ./observatory-runs/mat
 The command exits successfully when every pair is complete and verifies.
 A completed pair with no shared cutoff still passes verification. For a
 partial batch, the command reports each pair it can verify and exits with
-status 1. CSV uses integer milliseconds and leaves unobserved values blank.
+status 1. Add `--pair MAP.oramap SEED` to limit the verification and either
+CSV report to the selected pairs. Repeat the option to select multiple pairs.
+CSV uses integer milliseconds and leaves unobserved values blank.
 
 To check that a change in checkpoint frequency leaves final logs identical,
 compare two complete exports from the same build with the same maps, seeds,
@@ -292,9 +305,20 @@ and random settings.
 python3 tools/bot-observatory/run-pair.py --compare-matrices ./baseline/viewer ./candidate/viewer
 ```
 
-The comparison verifies both matrices before checking log hashes. Differences
+To compare a completed pair while the rest of a batch is recording, add
+`--pair` with the map filename and seed. Repeat the option for multiple pairs.
+Each selection must be complete and verify in both exports.
+
+```sh
+python3 tools/bot-observatory/run-pair.py --compare-matrices ./baseline/viewer ./candidate/viewer \
+  --pair ore-gardens.oramap 43
+```
+
+The comparison verifies the selected pairs and their archives before checking final log hashes. Differences
 in the requested checkpoint interval or timeout are allowed. A changed log
-or mismatched batch exits with status 1. The command includes recorded
+or mismatched batch exits with status 1. Add `--details` to list the JSON
+fields that differ in changed logs and identify byte differences where the
+decoded values match. The command includes recorded
 stop ticks when endpoints differ. An exact `match_ended` endpoint is the
 tick that was observed when OpenRA signaled game over. The objective system
 can delay that signal in wall-clock time, so a naturally ended replay can
