@@ -406,6 +406,44 @@ test('matrix picker loads completed pairs and excludes unavailable entries', asy
   assert.match(ui.byId('comparison').contents, /Matrix Run B/);
 });
 
+test('matrix imports verify the opponent, intervals, random stream, and tick limit', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const a = ui.sample();
+  Object.assign(a.setup, {timestepMs: 40, opponent: 'normal/russia/2', botRandomSeed: -43});
+  const b = {...a, label: 'Matched controls B', setup: {...a.setup, botTickInterval: 4}};
+  const runs = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval,
+    observation: run.observation,
+    firstAttackTick: 1800,
+    firstAttackMs: 72000,
+  }));
+  const pair = {status: 'completed', map: 'warwind.oramap', seed: 42, commonFollowUpMs: 28000, runs};
+  const summary = {version: 1, pairs: [pair], opponent: 'normal', intervals: [2, 4],
+    isolatedBotRandom: true, maxTicks: 2500};
+
+  async function open(overrides = {}) {
+    folder.files = [matrixFile('summary.json', {...summary, ...overrides}), matrixFile('a.json', a), matrixFile('b.json', b)];
+    await folder.listeners.get('change')();
+    selector.value = '0';
+    await selector.listeners.get('change')();
+    return ui.byId('matrix-status').contents;
+  }
+
+  assert.match(await open(), /Loaded a.json and b.json/);
+  for (const [overrides, error] of [
+    [{opponent: 'turtle'}, /opponent differs/],
+    [{intervals: [4, 2]}, /pair intervals differ/],
+    [{isolatedBotRandom: false}, /bot random stream differs/],
+    [{maxTicks: 2600}, /simulation tick limit differs/],
+  ]) {
+    assert.match(await open(overrides), error);
+    assert.match(ui.byId('comparison').contents, /Matched controls B/);
+  }
+});
+
 test('an incomplete matrix pair opens both logs with a provisional cutoff', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');

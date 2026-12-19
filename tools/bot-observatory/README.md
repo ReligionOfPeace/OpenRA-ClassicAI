@@ -223,7 +223,8 @@ can be opened from the same picker. Its combat comparison uses the recorded
 coverage and marks the shared cutoff as provisional. If either first attack
 is missing, the jump button stays disabled. The viewer checks SHA-256 log
 checksums when the manifest supplies them and the browser supports local
-cryptography. **Log checksums verified** confirms both files matched their
+cryptography. It also checks the logged intervals, opponent, random stream,
+and tick limit against those fields when the manifest provides them. **Log checksums verified** confirms both files matched their
 manifest. Use the command-line verifier when browser checksum verification
 is unavailable. Re-select the same folder to read a newer manifest.
 

@@ -452,7 +452,18 @@ matrixFolder.addEventListener('change', async () => {
     const bot = summary.bot === undefined ? 'rush' : summary.bot;
     if (!botProfiles.includes(bot) || (summary.opponent === 'observatory-fixed' && bot !== 'rush'))
       throw new Error('Invalid recorded bot profile in the matrix summary.');
-    const controls = {bot, difficulty, stopAtObjectives: summary.stopAtObjectives ?? false};
+    const {intervals, opponent, isolatedBotRandom, maxTicks} = summary;
+    if (intervals !== undefined && (!Array.isArray(intervals) || intervals.length !== 2 ||
+        intervals.some(interval => !Number.isSafeInteger(interval) || interval < 1) || intervals[0] === intervals[1]))
+      throw new Error('The matrix summary has invalid bot intervals.');
+    if (opponent !== undefined && (typeof opponent !== 'string' || !opponent.trim()))
+      throw new Error('The matrix summary has an invalid opponent.');
+    if (isolatedBotRandom !== undefined && typeof isolatedBotRandom !== 'boolean')
+      throw new Error('The matrix summary has an invalid bot random stream setting.');
+    if (maxTicks !== undefined && (!Number.isSafeInteger(maxTicks) || maxTicks < 0))
+      throw new Error('The matrix summary has an invalid simulation tick limit.');
+    const controls = {bot, difficulty, stopAtObjectives: summary.stopAtObjectives ?? false,
+      intervals, opponent, isolatedBotRandom, maxTicks};
     if (version !== matrixVersion) return;
 
     matrixPair.replaceChildren();
@@ -503,6 +514,32 @@ matrixFolder.addEventListener('change', async () => {
     if (version === matrixVersion) matrixStatus.textContent = failure.message;
   }
 });
+
+function checkMatrixControls(entry, loaded, controls) {
+  if (loaded.some((run, index) => run.setup.seed !== entry.seed ||
+      run.setup.mapUid !== entry.runs[index].mapUid || run.setup.botTickInterval !== entry.runs[index].interval))
+    throw new Error('The logs do not match the matrix seed, map, or bot intervals.');
+  if (loaded.some(run => (run.setup.stopAtObjectives ?? false) !== controls.stopAtObjectives))
+    throw new Error('The objective-stopping setting differs from the matrix summary.');
+  if (loaded.some(run => run.setup.difficulty !== controls.difficulty))
+    throw new Error('The Classic difficulty differs from the matrix summary.');
+  if (loaded.some(run => (run.setup.botType ?? 'rush') !== controls.bot))
+    throw new Error('The recorded bot profile differs from the matrix summary.');
+  if (controls.intervals && entry.runs.some((record, index) => record.interval !== controls.intervals[index]))
+    throw new Error('The pair intervals differ from the matrix summary.');
+  if (controls.opponent !== undefined && loaded.some(run => run.setup.opponent !== controls.opponent + '/russia/2'))
+    throw new Error('The opponent differs from the matrix summary.');
+  if (controls.isolatedBotRandom !== undefined) {
+    const expected = controls.isolatedBotRandom ? -entry.seed - 1 : undefined;
+    if (loaded.some(run => run.setup.botRandomSeed !== expected))
+      throw new Error('The bot random stream differs from the matrix summary.');
+  }
+  if (controls.maxTicks !== undefined && loaded.some(({observation}) => !observation ||
+      (observation.tickLimit ?? 0) !== controls.maxTicks ||
+      (observation.stopReason === 'tick_limit' && observation.observedThroughTick !== controls.maxTicks) ||
+      (controls.maxTicks > 0 && observation.observedThroughTick > controls.maxTicks)))
+    throw new Error('The simulation tick limit differs from the matrix summary.');
+}
 
 function checkMatrixTiming(entry, loaded) {
   const followUps = loaded.map((run, index) => {
@@ -565,15 +602,7 @@ async function loadMatrixPair() {
     const results = await Promise.all(files.map((file, index) => readMatrixRun(file, entry.runs[index])));
     const loaded = results.map(result => result.run);
     if (!isCurrent()) return;
-    if (loaded.some((run, index) => run.setup.seed !== entry.seed ||
-        run.setup.mapUid !== entry.runs[index].mapUid || run.setup.botTickInterval !== entry.runs[index].interval))
-      throw new Error('The logs do not match the matrix seed, map, or bot intervals.');
-    if (loaded.some(run => (run.setup.stopAtObjectives ?? false) !== controls.stopAtObjectives))
-      throw new Error('The objective-stopping setting differs from the matrix summary.');
-    if (loaded.some(run => run.setup.difficulty !== controls.difficulty))
-      throw new Error('The Classic difficulty differs from the matrix summary.');
-    if (loaded.some(run => (run.setup.botType ?? 'rush') !== controls.bot))
-      throw new Error('The recorded bot profile differs from the matrix summary.');
+    checkMatrixControls(entry, loaded, controls);
     checkMatrixTiming(entry, loaded);
     if (entry.status === 'completed' && loaded.some(run => !run.observation.exact))
       throw new Error('A completed pair needs exact observation endpoints.');
