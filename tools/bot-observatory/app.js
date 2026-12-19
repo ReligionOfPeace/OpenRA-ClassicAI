@@ -481,6 +481,18 @@ matrixFolder.addEventListener('change', async () => {
     const summary = JSON.parse(await manifest.text());
     if (summary?.version !== 1 || !Array.isArray(summary.pairs))
       throw new Error('Expected a version 1 matrix summary.');
+    if (!summary.pairs.length)
+      throw new Error('The matrix summary has no map and seed pairs.');
+    const pairKeys = new Set();
+    for (const pair of summary.pairs) {
+      if (typeof pair?.map !== 'string' || !/^[a-z0-9-]+\.oramap$/.test(pair.map) ||
+          !Number.isInteger(pair.seed) || pair.seed < -(2 ** 31) || pair.seed >= 2 ** 31)
+        throw new Error('The matrix summary has an invalid map filename or seed.');
+      const key = pair.map + '/' + pair.seed;
+      if (pairKeys.has(key))
+        throw new Error('The matrix summary repeats map ' + pair.map + ' and seed ' + pair.seed + '.');
+      pairKeys.add(key);
+    }
     if (summary.stopAtObjectives !== undefined && typeof summary.stopAtObjectives !== 'boolean')
       throw new Error('Invalid objective-stopping setting in the matrix summary.');
     const difficulty = summary.difficulty === undefined ? 'classic-normal' : summary.difficulty;
@@ -514,7 +526,6 @@ matrixFolder.addEventListener('change', async () => {
     matrixPair.replaceChildren();
     cell(matrixPair, 'option', 'Choose a pair').value = '';
     for (const entry of summary.pairs) {
-      if (typeof entry?.map !== 'string' || !Number.isSafeInteger(entry.seed)) continue;
       const map = entry.map.replace(/\.oramap$/, '');
       const hasLogs = attempt => attempt?.status === 'incomplete' && Array.isArray(attempt.runs);
       const source = hasLogs(entry.sourceAttempt);

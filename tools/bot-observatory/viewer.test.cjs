@@ -924,9 +924,18 @@ test('batch results expose partial and unavailable pairs without loading their l
   assert.equal(rows.children[0].children.at(-1).contents, '—');
   assert.match(ui.byId('status').contents, /Simulated example data/);
 
-  folder.files = [matrixFile('summary.json', {version: 2})];
-  await folder.listeners.get('change')();
-  assert.equal(ui.byId('matrix-overview').hidden, false);
-  assert.equal(rows.children.length, 4);
-  assert.match(ui.byId('matrix-status').contents, /Expected a version 1 matrix summary.*previous batch/);
+  const pending = {map: 'blitz.oramap', seed: 42, status: 'pending'};
+  for (const [summary, error] of [
+    [{version: 2}, /Expected a version 1 matrix summary/],
+    [{version: 1, pairs: []}, /no map and seed pairs/],
+    [{version: 1, pairs: [pending, pending]}, /repeats map blitz.oramap and seed 42/],
+    [{version: 1, pairs: [{...pending, seed: 2 ** 31}]}, /invalid map filename or seed/],
+  ]) {
+    folder.files = [matrixFile('summary.json', summary)];
+    await folder.listeners.get('change')();
+    assert.equal(ui.byId('matrix-overview').hidden, false);
+    assert.equal(rows.children.length, 4);
+    assert.match(ui.byId('matrix-status').contents, error);
+    assert.match(ui.byId('matrix-status').contents, /previous batch/);
+  }
 });
