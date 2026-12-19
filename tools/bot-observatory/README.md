@@ -239,7 +239,9 @@ checksums. **Back to Batch results** returns to the cutoff that opened the
 comparison when that control is available. If the attempt is missing from the
 new folder or its logs fail verification, the previous comparison stays
 visible. Reopen a folder with that attempt and both valid logs to restore the
-selection.
+selection. If a refresh arrives while a chosen pair is loading, the viewer
+continues that selection with the matching logs from the refreshed folder.
+A selected cutoff opens after those logs pass verification.
 
 When a first attack was unobserved, the picker and the offline verifier
 list the shared production cutoff if both logs cover production. A failed pair leaves its

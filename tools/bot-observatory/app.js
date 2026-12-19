@@ -196,6 +196,7 @@ let matrixVersion = 0;
 let matrixPairs = [];
 let activeMatrixPair = null;
 let pendingMatrixRestore = null;
+let pendingMatrixOpen = null;
 let matrixCutoffOrigin = null;
 let incompletePair = false;
 
@@ -318,6 +319,7 @@ inputs.forEach((input, index) => {
   input.addEventListener('change', async () => {
     const file = input.files[0];
     if (!file) return;
+    pendingMatrixOpen = null;
     if (matrixPair.value) matrixStatus.textContent = '';
     matrixPair.value = '';
     setActiveMatrixPair(null);
@@ -436,18 +438,9 @@ function addMatrixPair(entry, map, attempt, files, controls) {
   button.setAttribute('aria-label', 'Open pair · ' + label);
   const pair = {entry, files: pairFiles, controls, map, attempt, button, value, cutoffs: {}};
   matrixPairs.push(pair);
-  function open() {
-    if (matrixPairs[Number(value)] !== pair) return;
-    if (activeMatrixPair === pair && matrixPair.value === value) {
-      matrixStatus.textContent = pair.statusMessage;
-      return true;
-    }
-    matrixPair.value = value;
-    return loadMatrixPair();
-  }
-  button.addEventListener('click', open);
+  button.addEventListener('click', () => openMatrixPair(pair));
 
-  function addCutoffAction(parent, kind, jump, headingId) {
+  function addCutoffAction(parent, kind) {
     const caption = parent.textContent;
     parent.textContent = '';
     const cutoffButton = cell(parent, 'button', caption);
@@ -455,18 +448,40 @@ function addMatrixPair(entry, map, attempt, files, controls) {
     cutoffButton.className = 'matrix-cutoff';
     pair.cutoffs[kind] = cutoffButton;
     cutoffButton.setAttribute('aria-label', 'Open ' + kind + ' cutoff · ' + attemptLabel + ' · ' + caption);
-    cutoffButton.addEventListener('click', async () => {
-      if (!await open() || activeMatrixPair !== pair || matrixPair.value !== value || !jump()) return;
-      matrixCutoffOrigin = kind;
-      const heading = document.querySelector('#' + headingId);
-      heading.tabIndex = -1;
-      heading.focus();
-    });
+    cutoffButton.addEventListener('click', () => openMatrixPair(pair, kind));
   }
   if (row.hasCombatCutoff)
-    addCutoffAction(row.combatCell, 'combat', combatViewer.jumpToSharedCutoff, 'combat-title');
+    addCutoffAction(row.combatCell, 'combat');
   if (row.hasProductionCutoff)
-    addCutoffAction(row.productionCell, 'production', economyViewer.jumpToSharedCutoff, 'economy-title');
+    addCutoffAction(row.productionCell, 'production');
+}
+
+const matrixCutoffViews = {
+  combat: {jump: combatViewer.jumpToSharedCutoff, heading: '#combat-title'},
+  production: {jump: economyViewer.jumpToSharedCutoff, heading: '#economy-title'},
+};
+
+async function openMatrixPair(pair, kind) {
+  if (!pair || matrixPairs[Number(pair.value)] !== pair) return;
+  const request = {pair, kind};
+  pendingMatrixOpen = request;
+  try {
+    if (activeMatrixPair === pair && matrixPair.value === pair.value) {
+      matrixStatus.textContent = pair.statusMessage;
+    } else {
+      matrixPair.value = pair.value;
+      if (!await loadMatrixPair()) return;
+    }
+    if (pendingMatrixOpen !== request || !pair.cutoffs[kind]) return;
+    const view = matrixCutoffViews[kind];
+    if (!view.jump()) return;
+    matrixCutoffOrigin = kind;
+    const heading = document.querySelector(view.heading);
+    heading.tabIndex = -1;
+    heading.focus();
+  } finally {
+    if (pendingMatrixOpen === request) pendingMatrixOpen = null;
+  }
 }
 
 function matrixPairIdentity({entry, map}) {
@@ -528,10 +543,13 @@ matrixFolder.addEventListener('change', async () => {
       intervals, opponent, isolatedBotRandom, maxTicks};
     if (version !== matrixImportVersion) return;
 
-    const restore = activeMatrixPair?.checksumsVerified && matrixPair.value === activeMatrixPair.value
+    const opening = pendingMatrixOpen;
+    const openingIdentity = opening && matrixPairIdentity(opening.pair);
+    const restore = activeMatrixPair?.checksumsVerified && (opening || matrixPair.value === activeMatrixPair.value)
       ? {identity: matrixPairIdentity(activeMatrixPair), origin: matrixCutoffOrigin,
         available: new Set(matrixPairs.map(matrixPairIdentity))} : pendingMatrixRestore;
     ++matrixVersion;
+    pendingMatrixOpen = null;
     setActiveMatrixPair(null);
     matrixPairs = [];
     matrixRows.replaceChildren();
@@ -579,9 +597,17 @@ matrixFolder.addEventListener('change', async () => {
       ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
       : 'This folder has no recorded pairs with both logs.';
 
+    if (!openingIdentity && !restore?.identity) return;
+    const identities = matrixPairs.map(matrixPairIdentity);
+    if (openingIdentity) {
+      const matches = matrixPairs.filter((_, index) => identities[index] === openingIdentity);
+      if (matches.length === 1) {
+        await openMatrixPair(matches[0], opening.kind);
+        return;
+      }
+    }
     if (restore?.identity) {
       pendingMatrixRestore = restore;
-      const identities = matrixPairs.map(matrixPairIdentity);
       const matches = matrixPairs.filter((_, index) => identities[index] === restore.identity);
       if (matches.length === 1) {
         matrixPair.value = matches[0].value;
@@ -738,9 +764,14 @@ async function loadMatrixPair(preserveView = false) {
     }
   }
 }
-matrixPair.addEventListener('change', () => loadMatrixPair());
+matrixPair.addEventListener('change', () => {
+  if (matrixPair.value) return openMatrixPair(matrixPairs[Number(matrixPair.value)]);
+  pendingMatrixOpen = null;
+  return loadMatrixPair();
+});
 
 document.querySelector('#reset').addEventListener('click', () => {
+  pendingMatrixOpen = null;
   if (matrixPair.value) matrixStatus.textContent = '';
   matrixPair.value = '';
   setActiveMatrixPair(null);

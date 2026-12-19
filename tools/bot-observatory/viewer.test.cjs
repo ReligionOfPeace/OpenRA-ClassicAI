@@ -943,6 +943,51 @@ test('a manual import takes precedence over a pending batch cutoff jump', async 
 });
 
 
+test('refreshing a batch follows a cutoff selected while its logs are loading', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const rows = ui.byId('matrix-rows');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const records = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval,
+    observation: run.observation,
+    firstAttackTick: 1800, firstAttackMs: 72000,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  }));
+  const pair = {status: 'completed', map: 'blitz.oramap', seed: 42,
+    commonFollowUpMs: 28000, runs: records};
+  const manifest = matrixFile('summary.json', {version: 1, pairs: [pair]});
+  const first = matrixFile('a.json', a);
+  const second = matrixFile('b.json', b);
+  let completeOldRead;
+  folder.files = [manifest, first, {...second, arrayBuffer: () =>
+    new Promise(resolve => { completeOldRead = resolve; })}];
+  await folder.listeners.get('change')();
+  const oldCutoff = rows.children[0].children.at(-2).children[0];
+  const opening = oldCutoff.listeners.get('click')();
+  assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
+
+  folder.files = [manifest, first, second];
+  await folder.listeners.get('change')();
+  assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
+  assert.match(ui.byId('matrix-status').contents, /Log checksums verified/);
+  assert.equal(ui.byId('combat-position').value, '28.00');
+  assert.equal(ui.byId('combat-title').focused, true);
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  const newCutoff = rows.children[0].children.at(-2).children[0];
+  assert.notEqual(newCutoff, oldCutoff);
+  assert.equal(newCutoff.focused, true);
+
+  completeOldRead(await second.arrayBuffer());
+  await opening;
+  assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
+  assert.equal(ui.byId('combat-position').value, '28.00');
+});
+
 test('clearing the pair selection cancels a pending matrix import', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
