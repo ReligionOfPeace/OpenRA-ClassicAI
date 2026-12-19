@@ -190,6 +190,7 @@ const runs = [...samples];
 let usingExample = [true, true];
 const loadVersions = [0, 0];
 const loadErrors = ['', ''];
+let matrixImportVersion = 0;
 let matrixVersion = 0;
 let matrixPairs = [];
 let activeMatrixPair = null;
@@ -466,16 +467,7 @@ matrixFolder.addEventListener('click', () => {
 });
 
 matrixFolder.addEventListener('change', async () => {
-  const version = ++matrixVersion;
-  const previous = activeMatrixPair?.checksumsVerified ? activeMatrixPair : null;
-  const previousVersions = [...loadVersions];
-  setActiveMatrixPair(null);
-  matrixPairs = [];
-  matrixPicker.hidden = true;
-  matrixOverview.hidden = true;
-  matrixRows.replaceChildren();
-  matrixContext.textContent = '';
-  matrixStatus.textContent = '';
+  const version = ++matrixImportVersion;
   const files = new Map([...matrixFolder.files].map(file => [
     file.webkitRelativePath.slice(file.webkitRelativePath.indexOf('/') + 1), file,
   ]));
@@ -508,8 +500,14 @@ matrixFolder.addEventListener('change', async () => {
       throw new Error('The matrix summary has an invalid simulation tick limit.');
     const controls = {bot, difficulty, stopAtObjectives: summary.stopAtObjectives ?? false,
       intervals, opponent, isolatedBotRandom, maxTicks};
-    if (version !== matrixVersion) return;
+    if (version !== matrixImportVersion) return;
 
+    const previous = activeMatrixPair?.checksumsVerified && matrixPair.value === activeMatrixPair.value
+      ? activeMatrixPair : null;
+    ++matrixVersion;
+    setActiveMatrixPair(null);
+    matrixPairs = [];
+    matrixRows.replaceChildren();
     matrixPair.replaceChildren();
     cell(matrixPair, 'option', 'Choose a pair').value = '';
     for (const entry of summary.pairs) {
@@ -555,7 +553,7 @@ matrixFolder.addEventListener('change', async () => {
       ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
       : 'This folder has no recorded pairs with both logs.';
 
-    if (previous && previousVersions.every((value, index) => value === loadVersions[index])) {
+    if (previous) {
       const matches = matrixPairs.filter(({entry, map}) => map === previous.map &&
         entry.seed === previous.entry.seed && entry.status === previous.entry.status &&
         entry.runs.every((run, index) => run.sha256 === previous.entry.runs[index].sha256));
@@ -565,7 +563,10 @@ matrixFolder.addEventListener('change', async () => {
       }
     }
   } catch (failure) {
-    if (version === matrixVersion) matrixStatus.textContent = failure.message;
+    if (version === matrixImportVersion) {
+      matrixStatus.textContent = failure.message +
+        (matrixRows.children.length ? ' The previous batch is still available.' : '');
+    }
   }
 });
 

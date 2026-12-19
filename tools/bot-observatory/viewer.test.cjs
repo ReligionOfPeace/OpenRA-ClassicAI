@@ -647,6 +647,28 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   assert.match(selector.contents, /Retry/);
   assert.equal(ui.byId('matrix-rows').children[0].children[2].children.at(-1).getAttribute('aria-current'), 'true');
 
+  const currentFiles = folder.files;
+  const currentRow = ui.byId('matrix-rows').children[0];
+  folder.files = [];
+  await folder.listeners.get('change')();
+  assert.equal(ui.byId('matrix-rows').children[0], currentRow);
+  assert.equal(selector.value, '0');
+  assert.match(ui.byId('matrix-status').contents, /Log checksums verified/);
+
+  let finishManifest;
+  folder.files = [{...currentFiles[0], text: () => new Promise(resolve => { finishManifest = resolve; })}];
+  const stale = folder.listeners.get('change')();
+  folder.files = [matrixFile('unrelated.json', {})];
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /contains summary.json.*previous batch/);
+  finishManifest(JSON.stringify({version: 1, pairs: []}));
+  await stale;
+  assert.equal(ui.byId('matrix-rows').children[0], currentRow);
+  assert.equal(selector.value, '0');
+  assert.equal(combat.value, '5.00');
+  assert.equal(ui.byId('combat-matrix-return').hidden, false);
+
+  folder.files = currentFiles;
   const updatedB = {...timeout, label: 'Changed file'};
   folder.files[2] = matrixFile('archive/b.json', updatedB);
   await folder.listeners.get('change')();
@@ -897,6 +919,7 @@ test('batch results expose partial and unavailable pairs without loading their l
 
   folder.files = [matrixFile('summary.json', {version: 2})];
   await folder.listeners.get('change')();
-  assert.equal(ui.byId('matrix-overview').hidden, true);
-  assert.equal(rows.children.length, 0);
+  assert.equal(ui.byId('matrix-overview').hidden, false);
+  assert.equal(rows.children.length, 4);
+  assert.match(ui.byId('matrix-status').contents, /Expected a version 1 matrix summary.*previous batch/);
 });
