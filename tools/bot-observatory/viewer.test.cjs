@@ -71,6 +71,7 @@ function viewer(crypto = webcrypto) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, script), 'utf8'), context, { filename: script });
   return {
     byId,
+    focus(element) { context.document.activeElement = element; },
     flushFrames() {
       const callbacks = [...frames.values()];
       frames.clear();
@@ -1108,6 +1109,40 @@ test('batch results expose partial and unavailable pairs without loading their l
     assert.match(ui.byId('matrix-status').contents, error);
     assert.match(ui.byId('matrix-status').contents, /previous batch/);
   }
+});
+
+test('folder refresh keeps keyboard focus in the batch table', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const a = ui.sample();
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const records = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  }));
+  const pair = {status: 'completed', map: 'blitz.oramap', seed: 42,
+    commonFollowUpMs: 28000, runs: records};
+  const manifest = matrixFile('summary.json', {version: 1, pairs: [pair]});
+  const first = matrixFile('a.json', a);
+  const second = matrixFile('b.json', b);
+  folder.files = [manifest, first, second];
+  await folder.listeners.get('change')();
+  const rows = ui.byId('matrix-rows');
+  const original = rows.children[0].children.at(-2).children[0];
+  ui.byId('matrix-overview').open = true;
+  ui.focus(original);
+
+  await folder.listeners.get('change')();
+  const refreshed = rows.children[0].children.at(-2).children[0];
+  assert.notEqual(refreshed, original);
+  assert.equal(refreshed.focused, true);
+
+  ui.focus(refreshed);
+  folder.files = [manifest, first];
+  await folder.listeners.get('change')();
+  assert.equal(ui.byId('matrix-summary').focused, true);
+  assert.equal(ui.byId('matrix-pair').value, '');
 });
 
 test('an unreadable older manifest leaves a newer batch in place', async () => {

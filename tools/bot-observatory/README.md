@@ -242,6 +242,8 @@ visible and **Back to Batch results** focuses the table summary. Reopen a
 folder with that attempt and both valid logs to restore the selection. If a refresh arrives while a chosen pair is loading, the viewer
 continues that selection with the matching logs from the refreshed folder.
 A selected cutoff opens after those logs pass verification.
+Keyboard focus on a batch control follows that control when it is rebuilt.
+If the control is unavailable, focus returns to the batch summary.
 
 When a first attack was unobserved, the picker and the offline verifier
 list the shared production cutoff if both logs cover production. A failed pair leaves its

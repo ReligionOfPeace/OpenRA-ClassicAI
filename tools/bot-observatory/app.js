@@ -440,6 +440,7 @@ function addMatrixPair(entry, map, attempt, files, controls) {
   const button = cell(row.statusCell, 'button', 'Open pair');
   button.type = 'button';
   button.className = 'matrix-open-pair';
+  button.dataset.matrixPair = value;
   button.setAttribute('aria-label', 'Open pair · ' + label);
   const pair = {entry, files: pairFiles, controls, map, attempt, button, value, cutoffs: {}};
   matrixPairs.push(pair);
@@ -451,6 +452,8 @@ function addMatrixPair(entry, map, attempt, files, controls) {
     const cutoffButton = cell(parent, 'button', caption);
     cutoffButton.type = 'button';
     cutoffButton.className = 'matrix-cutoff';
+    cutoffButton.dataset.matrixPair = value;
+    cutoffButton.dataset.matrixCutoff = kind;
     pair.cutoffs[kind] = cutoffButton;
     cutoffButton.setAttribute('aria-label', 'Open ' + kind + ' cutoff · ' + attemptLabel + ' · ' + caption);
     cutoffButton.addEventListener('click', () => openMatrixPair(pair, kind));
@@ -555,6 +558,9 @@ matrixFolder.addEventListener('change', async () => {
       intervals, opponent, isolatedBotRandom, maxTicks};
     if (version !== matrixImportVersion) return;
 
+    const focus = document.activeElement?.dataset;
+    const focusedPair = matrixPairs[Number(focus?.matrixPair)];
+    const focusIdentity = focusedPair && matrixPairIdentity(focusedPair);
     const opening = pendingMatrixOpen;
     const openingIdentity = opening && matrixPairIdentity(opening.pair);
     const verified = activeMatrixPair?.checksumsVerified;
@@ -611,24 +617,31 @@ matrixFolder.addEventListener('change', async () => {
       ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
       : 'This folder has no recorded pairs with both logs.';
 
-    if (!openingIdentity && !restore?.identity) return;
+    if (!focusedPair && !openingIdentity && !restore?.identity) return;
     const identities = matrixPairs.map(matrixPairIdentity);
-    if (openingIdentity) {
-      const matches = matrixPairs.filter((_, index) => identities[index] === openingIdentity);
-      if (matches.length === 1) {
-        await openMatrixPair(matches[0], opening.kind);
-        announceNewMatrixPairs(matches[0], identities, previous);
-        return;
-      }
+    const matchingPair = identity => {
+      if (!identity) return null;
+      const first = identities.indexOf(identity);
+      return first >= 0 && first === identities.lastIndexOf(identity) ? matrixPairs[first] : null;
+    };
+    if (focusedPair) {
+      const replacement = matchingPair(focusIdentity);
+      (replacement?.cutoffs[focus.matrixCutoff] ?? replacement?.button ?? matrixSummary).focus();
+    }
+    const openPair = matchingPair(openingIdentity);
+    if (openPair) {
+      await openMatrixPair(openPair, opening.kind);
+      announceNewMatrixPairs(openPair, identities, previous);
+      return;
     }
     if (restore?.identity) {
       setMatrixRestore(restore);
-      const matches = matrixPairs.filter((_, index) => identities[index] === restore.identity);
-      if (matches.length === 1) {
-        matrixPair.value = matches[0].value;
-        if (await loadMatrixPair(true) && activeMatrixPair === matches[0]) {
+      const pair = matchingPair(restore.identity);
+      if (pair) {
+        matrixPair.value = pair.value;
+        if (await loadMatrixPair(true) && activeMatrixPair === pair) {
           matrixCutoffOrigin = restore.origin;
-          announceNewMatrixPairs(matches[0], identities, restore.available);
+          announceNewMatrixPairs(pair, identities, restore.available);
         }
       } else {
         matrixStatus.textContent += ' The previous comparison is still shown.';
