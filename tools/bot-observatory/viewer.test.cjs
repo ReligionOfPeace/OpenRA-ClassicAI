@@ -567,6 +567,55 @@ test('the first attempt is selectable during a retry and opens beside the final 
   assert.match(ui.byId('matrix-status').contents, /Source attempt.*Incomplete pair/);
 });
 
+test('refreshing a live retry keeps the verified attempt and its current clock', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const timeout = {...b, observation: {...b.observation, stopReason: 'wall_timeout', exact: false}};
+  const record = (log, run) => ({
+    log, interval: run.setup.botTickInterval, observation: run.observation,
+    firstAttackTick: 1800, firstAttackMs: 72000,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  });
+  const archived = {status: 'incomplete', commonFollowUpMs: 28000,
+    runs: [record('archive/a.json', a), record('archive/b.json', timeout)]};
+  const entry = {status: 'running', map: 'blitz.oramap', seed: 42, firstAttempt: archived};
+  const summary = {version: 1, pairs: [entry]};
+  const archiveFiles = [matrixFile('archive/a.json', a), matrixFile('archive/b.json', timeout)];
+  folder.files = [matrixFile('summary.json', summary), ...archiveFiles];
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /First attempt.*Log checksums verified/);
+  const combat = ui.byId('combat-time');
+  combat.value = '5.00';
+  combat.listeners.get('input')();
+
+  delete entry.firstAttempt;
+  entry.sourceAttempt = archived;
+  Object.assign(entry, {status: 'completed', commonFollowUpMs: 28000, runs: [
+    record('final/a.json', a), record('final/b.json', b),
+  ]});
+  folder.files = [matrixFile('summary.json', summary), ...archiveFiles,
+    matrixFile('final/a.json', a), matrixFile('final/b.json', b)];
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.equal(selector.value, '0');
+  assert.equal(combat.value, '5.00');
+  assert.match(selector.contents, /Retry/);
+  assert.equal(ui.byId('matrix-rows').children[0].children[2].children.at(-1).getAttribute('aria-current'), 'true');
+
+  const updatedB = {...timeout, label: 'Changed file'};
+  folder.files[2] = matrixFile('archive/b.json', updatedB);
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs/);
+  assert.equal(selector.value, '');
+  assert.equal(combat.value, '5.00');
+});
+
 test('earlier attempts stay ordered and keep their own cutoff after repeated resumes', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');

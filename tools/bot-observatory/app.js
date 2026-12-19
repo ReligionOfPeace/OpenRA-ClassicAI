@@ -410,7 +410,7 @@ function addMatrixPair(entry, map, attempt, files, controls) {
   button.type = 'button';
   button.className = 'matrix-open-pair';
   button.setAttribute('aria-label', 'Open pair · ' + label);
-  const pair = {entry, files: pairFiles, controls, attempt, button, value};
+  const pair = {entry, files: pairFiles, controls, map, attempt, button, value};
   matrixPairs.push(pair);
   function open() {
     if (matrixPairs[Number(value)] !== pair) return;
@@ -450,6 +450,8 @@ matrixFolder.addEventListener('click', () => {
 
 matrixFolder.addEventListener('change', async () => {
   const version = ++matrixVersion;
+  const previous = activeMatrixPair?.checksumsVerified ? activeMatrixPair : null;
+  const previousVersions = [...loadVersions];
   setActiveMatrixPair(null);
   matrixPairs = [];
   matrixPicker.hidden = true;
@@ -535,6 +537,16 @@ matrixFolder.addEventListener('change', async () => {
     matrixStatus.textContent = matrixPairs.length
       ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
       : 'This folder has no recorded pairs with both logs.';
+
+    if (previous && previousVersions.every((value, index) => value === loadVersions[index])) {
+      const matches = matrixPairs.filter(({entry, map}) => map === previous.map &&
+        entry.seed === previous.entry.seed && entry.status === previous.entry.status &&
+        entry.runs.every((run, index) => run.sha256 === previous.entry.runs[index].sha256));
+      if (matches.length === 1) {
+        matrixPair.value = matches[0].value;
+        await loadMatrixPair(true);
+      }
+    }
   } catch (failure) {
     if (version === matrixVersion) matrixStatus.textContent = failure.message;
   }
@@ -609,7 +621,7 @@ async function readMatrixRun(file, record) {
   return {run: validateRun(JSON.parse(new TextDecoder().decode(bytes))), checksumVerified: true};
 }
 
-async function loadMatrixPair() {
+async function loadMatrixPair(preserveView = false) {
   if (!matrixPair.value) {
     setActiveMatrixPair(null);
     for (const index of loadVersions.keys()) ++loadVersions[index];
@@ -639,14 +651,15 @@ async function loadMatrixPair() {
     usingExample = [false, false];
     setActiveMatrixPair(pair);
     incompletePair = entry.status === 'incomplete';
+    pair.checksumsVerified = results.every(result => result.checksumVerified);
     const retryStatus = typeof entry.retryError === 'string' ? 'Retry failed. Showing the first attempt. ' : '';
     pair.statusMessage = (attempt ? attempt + '. ' : '') + (incompletePair ? 'Incomplete pair. ' : '') + retryStatus +
       'Loaded ' + files.map(file => file.name).join(' and ') + '.' +
-      (results.every(result => result.checksumVerified) ? ' Log checksums verified.' :
+      (pair.checksumsVerified ? ' Log checksums verified.' :
         entry.runs.some(record => record.sha256) && !globalThis.crypto?.subtle
           ? ' Checksum verification unavailable in this browser.' : '');
     matrixStatus.textContent = pair.statusMessage;
-    render();
+    if (!preserveView || !pair.checksumsVerified) render();
     return true;
   } catch (failure) {
     if (isCurrent()) {
@@ -655,7 +668,7 @@ async function loadMatrixPair() {
     }
   }
 }
-matrixPair.addEventListener('change', loadMatrixPair);
+matrixPair.addEventListener('change', () => loadMatrixPair());
 
 document.querySelector('#reset').addEventListener('click', () => {
   if (matrixPair.value) matrixStatus.textContent = '';

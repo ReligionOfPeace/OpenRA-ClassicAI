@@ -227,7 +227,10 @@ checksums when the manifest supplies them and the browser supports local
 cryptography. It also checks the logged intervals, opponent, random stream,
 and tick limit against those fields when the manifest provides them. **Log checksums verified** confirms both files matched their
 manifest. Use the command-line verifier when browser checksum verification
-is unavailable. Re-select the same folder to read a newer manifest.
+is unavailable. Re-select the same folder to read a newer manifest. When
+the new manifest contains the currently selected attempt with the same
+verified log hashes, both clocks keep their positions and the new results
+become available in the table and picker.
 
 A completed pair may still have a null cutoff if either first attack was
 unobserved. A failed pair leaves its logs in place, and the remaining pairs
