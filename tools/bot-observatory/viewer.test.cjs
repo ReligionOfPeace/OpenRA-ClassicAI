@@ -258,6 +258,7 @@ test('production comparison uses the exact shared endpoint and preserves the lon
   const long = ui.sample();
   short.setup.timestepMs = long.setup.timestepMs = 3;
   short.observation.observedThroughTick = short.observation.tickLimit = 2501;
+  short.economy.samples.push({...short.economy.samples.at(-1), tick: 2501});
   long.observation.observedThroughTick = long.observation.tickLimit = 2600;
   long.setup.botTickInterval = 4;
   long.economy.jobs.push({ id: 5, queue: 'Building', item: 'late', name: 'Long-only production',
@@ -281,6 +282,7 @@ test('production comparison uses the exact shared endpoint and preserves the lon
   assert.equal(ui.byId('economy-position').value, '7.51');
   assert.equal(difference.hidden, false);
   assert.match(difference.contents, /0 queued.*0 completed/);
+  assert.match(ui.byId('economy-balances').children[0].contents, /funds sampled at 7\.503 s/);
   assert.equal(filter.disabled, false);
   assert.doesNotMatch(ui.byId('production-comparison').contents, /Long-only production/);
 

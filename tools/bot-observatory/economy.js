@@ -17,7 +17,7 @@ const economyViewer = (() => {
   const amount = (cash, ore) => number.format(cash + ore) + ' (' + number.format(cash) +
     ' cash · ' + number.format(ore) + ' ore)';
   const timeLabel = value => value.toFixed(2) + ' s';
-  const endpointLabel = value => Math.abs(value * 100 - Math.round(value * 100)) < 1e-7
+  const exactTimeLabel = value => Math.abs(value * 100 - Math.round(value * 100)) < 1e-7
     ? timeLabel(value) : value.toFixed(3) + ' s';
   const tickLength = run => (run.setup.timestepMs ?? 1000 / run.setup.tickRate) / 1000;
   const timeOf = (run, tick) => tick * tickLength(run);
@@ -235,10 +235,10 @@ const economyViewer = (() => {
       const otherSpent = sample.netSpent - (sample.productionPaid - sample.productionRefunded);
       if (otherSpent !== 0) text(box, 'small', number.format(otherSpent) + ' other net spending');
       text(box, 'small', jobs.length + ' queued · ' + completed + ' completed · funds sampled at ' +
-        timeLabel(timeOf(run, sample.tick)));
+        exactTimeLabel(timeOf(run, sample.tick)));
       const end = productionEnd(run);
       if (time > roundUpToCursor(end))
-        text(box, 'small', (run.observation ? 'Observation ended at ' : 'Production sampled through ') + endpointLabel(end));
+        text(box, 'small', (run.observation ? 'Observation ended at ' : 'Production sampled through ') + exactTimeLabel(end));
       if (sample.enabledQueues) {
         text(box, 'small', sample.enabledQueues.length ? 'Enabled queues · ' + sample.enabledQueues.join(', ') : 'No queues enabled');
       }
@@ -465,7 +465,7 @@ const economyViewer = (() => {
     if (sharedEnd !== null) {
       const limiting = ends[0] === ends[1] ? 'both runs' : labels[ends.indexOf(sharedEnd)];
       const cutoffLabel = provisional ? 'Provisional shared production cutoff' : 'Shared production cutoff';
-      byId('economy-shared-note').textContent = cutoffLabel + ' at ' + endpointLabel(sharedEnd) +
+      byId('economy-shared-note').textContent = cutoffLabel + ' at ' + exactTimeLabel(sharedEnd) +
         ' match time · set by ' + limiting + '.';
       sharedJump.textContent = provisional ? 'Jump to provisional production cutoff' : 'Jump to shared production cutoff';
     }
