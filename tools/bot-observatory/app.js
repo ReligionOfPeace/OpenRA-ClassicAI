@@ -362,7 +362,8 @@ function setActiveMatrixPair(pair) {
 for (const button of matrixReturnButtons) {
   button.addEventListener('click', () => {
     matrixOverview.open = true;
-    (matrixCutoffOrigin ?? activeMatrixPair?.button)?.focus();
+    const pair = activeMatrixPair;
+    (pair?.cutoffs[matrixCutoffOrigin] ?? pair?.button)?.focus();
   });
 }
 
@@ -427,7 +428,7 @@ function addMatrixPair(entry, map, attempt, files, controls) {
   button.type = 'button';
   button.className = 'matrix-open-pair';
   button.setAttribute('aria-label', 'Open pair · ' + label);
-  const pair = {entry, files: pairFiles, controls, map, attempt, button, value};
+  const pair = {entry, files: pairFiles, controls, map, attempt, button, value, cutoffs: {}};
   matrixPairs.push(pair);
   function open() {
     if (matrixPairs[Number(value)] !== pair) return;
@@ -446,10 +447,11 @@ function addMatrixPair(entry, map, attempt, files, controls) {
     const cutoffButton = cell(parent, 'button', caption);
     cutoffButton.type = 'button';
     cutoffButton.className = 'matrix-cutoff';
+    pair.cutoffs[kind] = cutoffButton;
     cutoffButton.setAttribute('aria-label', 'Open ' + kind + ' cutoff · ' + attemptLabel + ' · ' + caption);
     cutoffButton.addEventListener('click', async () => {
       if (!await open() || activeMatrixPair !== pair || matrixPair.value !== value || !jump()) return;
-      matrixCutoffOrigin = cutoffButton;
+      matrixCutoffOrigin = kind;
       const heading = document.querySelector('#' + headingId);
       heading.tabIndex = -1;
       heading.focus();
@@ -504,6 +506,7 @@ matrixFolder.addEventListener('change', async () => {
 
     const previous = activeMatrixPair?.checksumsVerified && matrixPair.value === activeMatrixPair.value
       ? activeMatrixPair : null;
+    const previousOrigin = matrixCutoffOrigin;
     ++matrixVersion;
     setActiveMatrixPair(null);
     matrixPairs = [];
@@ -559,7 +562,7 @@ matrixFolder.addEventListener('change', async () => {
         entry.runs.every((run, index) => run.sha256 === previous.entry.runs[index].sha256));
       if (matches.length === 1) {
         matrixPair.value = matches[0].value;
-        await loadMatrixPair(true);
+        if (await loadMatrixPair(true)) matrixCutoffOrigin = previousOrigin;
       }
     }
   } catch (failure) {

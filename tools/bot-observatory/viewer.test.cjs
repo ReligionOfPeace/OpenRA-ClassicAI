@@ -629,6 +629,9 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   selector.value = '0';
   await selector.listeners.get('change')();
   assert.match(ui.byId('matrix-status').contents, /First attempt.*Log checksums verified/);
+  const rows = ui.byId('matrix-rows');
+  const originalCutoff = rows.children[0].children.at(-2).children[0];
+  await originalCutoff.listeners.get('click')();
   const combat = ui.byId('combat-time');
   combat.value = '5.00';
   combat.listeners.get('input')();
@@ -645,7 +648,11 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   assert.equal(selector.value, '0');
   assert.equal(combat.value, '5.00');
   assert.match(selector.contents, /Retry/);
-  assert.equal(ui.byId('matrix-rows').children[0].children[2].children.at(-1).getAttribute('aria-current'), 'true');
+  assert.equal(rows.children[0].children[2].children.at(-1).getAttribute('aria-current'), 'true');
+  const restoredCutoff = rows.children[0].children.at(-2).children[0];
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  assert.notEqual(restoredCutoff, originalCutoff);
+  assert.equal(restoredCutoff.focused, true);
 
   const currentFiles = folder.files;
   const currentRow = ui.byId('matrix-rows').children[0];
