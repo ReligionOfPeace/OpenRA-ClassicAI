@@ -7,6 +7,7 @@ const economyViewer = (() => {
   const queueFilter = byId('queue-filter');
   const different = byId('different-choices');
   const jump = byId('jump-to-gap');
+  const sharedJump = byId('economy-shared-jump');
   const attackButtons = [byId('economy-attack-a'), byId('economy-attack-b')];
   const number = new Intl.NumberFormat();
   const signed = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero' });
@@ -16,6 +17,8 @@ const economyViewer = (() => {
   const amount = (cash, ore) => number.format(cash + ore) + ' (' + number.format(cash) +
     ' cash · ' + number.format(ore) + ' ore)';
   const timeLabel = value => value.toFixed(2) + ' s';
+  const exactTimeLabel = value => Math.abs(value * 100 - Math.round(value * 100)) < 1e-7
+    ? timeLabel(value) : value.toFixed(3) + ' s';
   const tickLength = run => (run.setup.timestepMs ?? 1000 / run.setup.tickRate) / 1000;
   const timeOf = (run, tick) => tick * tickLength(run);
   const tickAt = (run, time) => Math.floor(time / tickLength(run) + 1e-7);
@@ -25,7 +28,15 @@ const economyViewer = (() => {
       combatViewer.latestTick(run.combatTimeline));
   let runs = [];
   let extent = 0;
-  let mixed = false;
+  let sharedEnd = null;
+  let redrawFrame = null;
+
+  const productionEnd = run => timeOf(run, run.observation?.observedThroughTick ?? run.economy.samples.at(-1).tick);
+  const withinSharedWindow = time => sharedEnd !== null && time <= sharedEnd + 1e-7;
+  // The cursor uses hundredths of a second. At the displayed boundary, include
+  // events at the exact endpoint without including later events from the longer run.
+  const productionTime = time => sharedEnd !== null && time <= roundUpToCursor(sharedEnd)
+    ? Math.min(time, sharedEnd) : time;
 
   function text(parent, tag, value, className) {
     const element = document.createElement(tag);
@@ -171,6 +182,16 @@ const economyViewer = (() => {
     ctx.textAlign = 'right';
     ctx.fillText(number.format(Math.round(extent)) + ' s', right, bottom + 7);
 
+    if (sharedEnd !== null && sharedEnd < extent) {
+      ctx.strokeStyle = '#b5c7be';
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x(sharedEnd), top);
+      ctx.lineTo(x(sharedEnd), bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     runs.forEach((run, index) => {
       const samples = run.economy?.samples;
       if (!samples?.length) return;
@@ -206,7 +227,7 @@ const economyViewer = (() => {
         return;
       }
       text(box, 'strong', amount(sample.cash, sample.ore));
-      const cutoff = tickAt(run, time);
+      const cutoff = Math.min(tickAt(run, time), cutoffOf(run));
       const jobs = run.economy.jobs.filter(job => job.queuedAt <= cutoff);
       const completed = jobs.filter(job => job.completedAt !== undefined && job.completedAt <= cutoff).length;
       text(box, 'small', number.format(sample.productionPaid) + ' production paid · ' +
@@ -214,7 +235,10 @@ const economyViewer = (() => {
       const otherSpent = sample.netSpent - (sample.productionPaid - sample.productionRefunded);
       if (otherSpent !== 0) text(box, 'small', number.format(otherSpent) + ' other net spending');
       text(box, 'small', jobs.length + ' queued · ' + completed + ' completed · funds sampled at ' +
-        timeLabel(timeOf(run, sample.tick)));
+        exactTimeLabel(timeOf(run, sample.tick)));
+      const end = productionEnd(run);
+      if (time > roundUpToCursor(end))
+        text(box, 'small', (run.observation ? 'Observation ended at ' : 'Production sampled through ') + exactTimeLabel(end));
       if (sample.enabledQueues) {
         text(box, 'small', sample.enabledQueues.length ? 'Enabled queues · ' + sample.enabledQueues.join(', ') : 'No queues enabled');
       }
@@ -225,7 +249,7 @@ const economyViewer = (() => {
       return { sample, queued: jobs.length, completed };
     });
     const difference = byId('economy-difference');
-    difference.hidden = mixed || states.some(state => !state);
+    difference.hidden = !withinSharedWindow(time) || states.some(state => !state);
     if (difference.hidden) return;
     const [a, b] = states;
     difference.textContent = 'B − A · ' + signed.format(b.queued - a.queued) + ' queued · ' +
@@ -356,7 +380,8 @@ const economyViewer = (() => {
     result.replaceChildren();
     const queue = queueFilter.value;
     const pairs = pairedJobs(time).filter(slot => !queue || slot.queue === queue);
-    const comparable = !mixed && runs.every(run => run.economy);
+    const comparable = withinSharedWindow(time);
+    different.disabled = !comparable;
     const differs = slot => slot.jobs[0]?.item !== slot.jobs[1]?.item;
     const firstChoice = comparable && pairs.find(slot => slot.jobs.every(Boolean) && differs(slot));
     const firstTiming = comparable && pairs.find(slot => slot.jobs.every(Boolean) &&
@@ -413,14 +438,19 @@ const economyViewer = (() => {
   }
 
   function redraw() {
+    if (redrawFrame !== null) {
+      window.cancelAnimationFrame(redrawFrame);
+      redrawFrame = null;
+    }
     const time = Number(cursor.value);
     position.value = time.toFixed(2);
     cursor.setAttribute('aria-valuetext', timeLabel(time));
     squadViewer.render(time);
     combatViewer.renderMatch(time);
     if (!byId('economy-content').hidden) {
-      renderBalances(time);
-      renderJobs(time);
+      const coveredTime = productionTime(time);
+      renderBalances(coveredTime);
+      renderJobs(coveredTime);
       draw(byId('funds-chart'), sample => sample.cash + sample.ore);
       draw(byId('spend-chart'), sample => sample.productionPaid);
     }
@@ -428,7 +458,17 @@ const economyViewer = (() => {
 
   function show(nextRuns, mixingExamples, incompletePair) {
     runs = [...nextRuns];
-    mixed = mixingExamples;
+    const ends = runs.map(run => run.economy ? productionEnd(run) : null);
+    sharedEnd = !mixingExamples && ends.every(end => end !== null) ? Math.min(...ends) : null;
+    const provisional = incompletePair || runs.some(run => run.observation?.exact !== true);
+    byId('economy-shared').hidden = sharedEnd === null;
+    if (sharedEnd !== null) {
+      const limiting = ends[0] === ends[1] ? 'both runs' : labels[ends.indexOf(sharedEnd)];
+      const cutoffLabel = provisional ? 'Provisional shared production cutoff' : 'Shared production cutoff';
+      byId('economy-shared-note').textContent = cutoffLabel + ' at ' + exactTimeLabel(sharedEnd) +
+        ' match time · set by ' + limiting + '.';
+      sharedJump.textContent = provisional ? 'Jump to provisional production cutoff' : 'Jump to shared production cutoff';
+    }
     const hasTrace = runs.some(run => run.economy);
     byId('economy-empty').hidden = hasTrace;
     byId('economy-content').hidden = !hasTrace;
@@ -447,12 +487,11 @@ const economyViewer = (() => {
     const queues = new Set(runs.flatMap(run => run.economy?.jobs.map(job => job.queue) ?? []));
     for (const queue of [...queues].sort()) text(queueFilter, 'option', queue).value = queue;
     queueFilter.value = queues.has(oldQueue) ? oldQueue : '';
-    different.disabled = mixed || runs.some(run => !run.economy);
     attackButtons.forEach((button, index) => {
       const run = runs[index];
       const tick = run.events.reduce((first, event) => event.type === 'attack_order'
         ? Math.min(first, event.tick) : first, Infinity);
-      button.hidden = mixed || !(run.economy || run.squadTimeline || run.combatTimeline) || !Number.isFinite(tick) || tick > cutoffOf(run);
+      button.hidden = mixingExamples || !(run.economy || run.squadTimeline || run.combatTimeline) || !Number.isFinite(tick) || tick > cutoffOf(run);
       if (!button.hidden) button.dataset.time = roundUpToCursor(timeOf(run, tick));
     });
     byId('economy-attacks').hidden = attackButtons.every(button => button.hidden);
@@ -465,6 +504,9 @@ const economyViewer = (() => {
     redraw();
   }
 
+  sharedJump.addEventListener('click', () => {
+    if (sharedEnd !== null) selectTime(roundUpToCursor(sharedEnd));
+  });
   jump.addEventListener('click', () => {
     selectTime(Number(jump.dataset.time));
     cursor.focus();
@@ -482,9 +524,15 @@ const economyViewer = (() => {
       if (span > 0) selectTime((event.offsetX - 55) * extent / span);
     });
   }
-  cursor.addEventListener('input', redraw);
-  queueFilter.addEventListener('change', () => renderJobs(Number(cursor.value)));
-  different.addEventListener('change', () => renderJobs(Number(cursor.value)));
+  cursor.addEventListener('input', () => {
+    if (redrawFrame !== null) return;
+    redrawFrame = window.requestAnimationFrame(() => {
+      redrawFrame = null;
+      redraw();
+    });
+  });
+  queueFilter.addEventListener('change', () => renderJobs(productionTime(Number(cursor.value))));
+  different.addEventListener('change', () => renderJobs(productionTime(Number(cursor.value))));
   window.addEventListener('resize', () => {
     if (!byId('economy-content').hidden && extent) {
       draw(byId('funds-chart'), sample => sample.cash + sample.ore);

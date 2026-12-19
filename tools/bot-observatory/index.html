@@ -32,7 +32,8 @@
           <th scope="col">Status</th>
           <th scope="col">First orders</th>
           <th scope="col">Endpoints</th>
-          <th scope="col">Shared cutoff</th>
+          <th scope="col">Combat cutoff</th>
+          <th scope="col">Production cutoff</th>
         </tr></thead>
         <tbody id="matrix-rows"></tbody>
       </table>
@@ -111,6 +112,10 @@
         <figure><figcaption>Production paid</figcaption>
           <canvas id="spend-chart" role="img" aria-label="Cumulative gross production payments for runs A and B over time"></canvas>
         </figure>
+      </div>
+      <div id="economy-shared" class="queue-finding" hidden>
+        <p id="economy-shared-note" class="queue-difference"></p>
+        <button type="button" id="economy-shared-jump">Jump to shared production cutoff</button>
       </div>
       <div id="economy-balances" class="economy-balances"></div>
       <p id="economy-difference" class="economy-difference" hidden></p>

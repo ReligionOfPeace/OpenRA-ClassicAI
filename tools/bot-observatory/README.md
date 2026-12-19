@@ -57,6 +57,37 @@ The comparison checks run with:
 python3 -m unittest discover -s tools/bot-observatory -p 'test_*.py'
 ```
 
+## Compare production over the same match time
+
+Use **Jump to shared production cutoff** below the resource charts to move
+the match cursor to the earlier production endpoint. Queue and completion
+counts include jobs at that endpoint. Funds and payments use the last
+recorded resource sample at or before the cursor, and each card labels the
+sample time. The dashed line marks the cutoff when one trace extends farther.
+
+You can keep inspecting the longer trace beyond that point. The shorter
+card identifies where its observations end. Production deltas and paired
+queue highlights appear only within the shared window. Timed-out traces
+and older logs without an observation endpoint have a provisional cutoff.
+For the older logs, the last resource sample bounds the comparison.
+
+`--compare-logs` prints production totals for each recording and, when
+the endpoints differ, totals through the shared production cutoff.
+
+To save the same figures for an entire batch, run the offline verifier:
+
+```sh
+python3 tools/bot-observatory/run-pair.py --verify-matrix path/to/viewer --production-csv > production.csv
+```
+
+The report contains one row per recorded interval, including archived attempts.
+Recorded totals use each log's endpoint, and shared totals use the shorter
+endpoint for that attempt. Times are in milliseconds. The sample columns
+identify when funds were recorded, and blank fields mean the trace or sample
+was unavailable. The verify command still exits with status 1 when a pair is
+unfinished or invalid. A failed retry that shows its original attempt again
+contributes one set of rows for that attempt.
+
 ## Record a cadence pair
 
 On an Observatory checkout the exporter is already integrated. Build directly
@@ -180,8 +211,12 @@ match logs. Its `summary.json` updates after every pair and records the build
 hashes, run endpoints, first attack times, shared cutoff, and log locations.
 In the browser viewer, choose the `viewer` subfolder and select a recorded pair
 to open both logs together. Expand **Batch results** to inspect first attack
-times, each run's endpoint, shared cutoffs, and the status of pairs that are
-still recording or could not be loaded. An incomplete pair with both logs
+times, each run's endpoint, shared combat and production cutoffs, and the
+status of pairs that are still recording or could not be loaded. Combat
+coverage is measured after each first attack order. Production coverage
+uses the shared match clock. Older manifests show a dash in the production
+column. Opening a pair derives production coverage from its logs and
+checks it against the manifest when the field is present. An incomplete pair with both logs
 can be opened from the same picker. Its combat comparison uses the recorded
 coverage and marks the shared cutoff as provisional. If either first attack
 is missing, the jump button stays disabled. The viewer checks SHA-256 log

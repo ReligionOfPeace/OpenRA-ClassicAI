@@ -37,6 +37,8 @@ class Element {
 
 function viewer(crypto = webcrypto) {
   const nodes = new Map();
+  const frames = new Map();
+  let nextFrame = 0;
   function byId(id) {
     if (!nodes.has(id)) nodes.set(id, new Element());
     return nodes.get(id);
@@ -49,13 +51,28 @@ function viewer(crypto = webcrypto) {
       querySelector: selector => byId(selector.slice(1)),
       createElement: () => new Element(),
     },
-    window: { devicePixelRatio: 1, addEventListener() {} },
+    window: {
+      devicePixelRatio: 1,
+      addEventListener() {},
+      requestAnimationFrame(callback) {
+        const id = nextFrame++;
+        frames.set(id, callback);
+        return id;
+      },
+      cancelAnimationFrame(id) { frames.delete(id); },
+    },
   });
   const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   for (const [, script] of html.matchAll(/<script src="([^"]+)"/g))
     vm.runInContext(fs.readFileSync(path.join(__dirname, script), 'utf8'), context, { filename: script });
   return {
     byId,
+    flushFrames() {
+      const callbacks = [...frames.values()];
+      frames.clear();
+      callbacks.forEach(callback => callback());
+      return callbacks.length;
+    },
     sample: () => JSON.parse(vm.runInContext('JSON.stringify(samples[0])', context)),
     async load(run, slot = 'a') {
       const input = byId('run-' + slot);
@@ -235,6 +252,74 @@ test('shared cutoff uses the exact observation tick before rounding its display'
   assert.match(ui.byId('combat-summaries').children[1].contents, /1 tracked loss /);
 });
 
+test('production comparison uses the exact shared endpoint and preserves the longer trace', async () => {
+  const ui = viewer();
+  const short = ui.sample();
+  const long = ui.sample();
+  short.setup.timestepMs = long.setup.timestepMs = 3;
+  short.observation.observedThroughTick = short.observation.tickLimit = 2501;
+  short.economy.samples.push({...short.economy.samples.at(-1), tick: 2501});
+  long.observation.observedThroughTick = long.observation.tickLimit = 2600;
+  long.setup.botTickInterval = 4;
+  long.economy.jobs.push({ id: 5, queue: 'Building', item: 'late', name: 'Long-only production',
+    isBuilding: true, queuedAt: 2502, cost: 100, cashPaid: 0, orePaid: 0,
+    cashRefunded: 0, oreRefunded: 0, payments: [], fundingWaits: [], pauses: [] });
+
+  await ui.load(short, 'a');
+  assert.equal(ui.byId('economy-shared').hidden, true);
+  await ui.load(long, 'b');
+  assert.equal(ui.byId('error').contents, '');
+  assert.equal(ui.byId('economy-shared').hidden, false);
+  assert.match(ui.byId('economy-shared-note').contents, /7\.503 s match time.*Run A/);
+  const difference = ui.byId('economy-difference');
+  const filter = ui.byId('different-choices');
+  assert.equal(difference.hidden, true);
+  assert.equal(filter.disabled, true);
+  assert.match(ui.byId('production-comparison').contents, /Long-only production/);
+  assert.match(ui.byId('economy-balances').children[0].contents, /Observation ended at 7\.503 s/);
+
+  ui.byId('economy-shared-jump').listeners.get('click')();
+  assert.equal(ui.byId('economy-position').value, '7.51');
+  assert.equal(difference.hidden, false);
+  assert.match(difference.contents, /0 queued.*0 completed/);
+  assert.match(ui.byId('economy-balances').children[0].contents, /funds sampled at 7\.503 s/);
+  assert.equal(filter.disabled, false);
+  assert.doesNotMatch(ui.byId('production-comparison').contents, /Long-only production/);
+
+  const cursor = ui.byId('economy-time');
+  for (const time of ['7.70', '7.53', '7.52']) {
+    cursor.value = time;
+    cursor.listeners.get('input')();
+  }
+  assert.equal(ui.flushFrames(), 1);
+  assert.equal(ui.byId('economy-position').value, '7.52');
+  assert.equal(difference.hidden, true);
+  assert.equal(filter.disabled, true);
+  assert.match(ui.byId('production-comparison').contents, /Long-only production/);
+
+  cursor.value = '7.70';
+  cursor.listeners.get('input')();
+  ui.byId('economy-shared-jump').listeners.get('click')();
+  assert.equal(ui.flushFrames(), 0);
+  assert.equal(ui.byId('economy-position').value, '7.51');
+  assert.equal(difference.hidden, false);
+});
+
+test('production comparison labels historical coverage and hides the cutoff when either trace is absent', async () => {
+  const ui = viewer();
+  const a = ui.sample();
+  const b = ui.sample();
+  delete a.observation;
+  await ui.load(a, 'a');
+  await ui.load(b, 'b');
+  assert.match(ui.byId('economy-shared-note').contents, /Provisional shared production cutoff/);
+  assert.match(ui.byId('economy-shared-jump').contents, /Jump to provisional production cutoff/);
+  delete b.economy;
+  await ui.load(b, 'b');
+  assert.equal(ui.byId('economy-shared').hidden, true);
+  assert.equal(ui.byId('economy-difference').hidden, true);
+});
+
 function matrixFile(relativePath, content) {
   return {
     name: relativePath.split('/').at(-1),
@@ -335,7 +420,7 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
     firstAttackTick: 1800,
     firstAttackMs: 72000,
   }));
-  const entry = {status: 'incomplete', map: 'warwind.oramap', seed: 42, commonFollowUpMs: 28000, runs};
+  const entry = {status: 'incomplete', map: 'warwind.oramap', seed: 42, commonFollowUpMs: 28000, commonProductionMs: 100000, runs};
   folder.files = [
     matrixFile('summary.json', {version: 1, pairs: [entry]}),
     matrixFile('a.json', a),
@@ -344,6 +429,7 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
   await folder.listeners.get('change')();
   assert.match(selector.contents, /Incomplete · 28\.00 s provisional cutoff/);
   assert.match(ui.byId('matrix-rows').contents, /4 ticks · Wall-clock timeout · checkpoint 2,500/);
+  assert.equal(ui.byId('matrix-rows').children[0].children.at(-1).contents, '100.00 s (provisional)');
   selector.value = '0';
   await selector.listeners.get('change')();
   assert.match(ui.byId('matrix-status').contents, /Incomplete pair.*Loaded a.json and b.json/);
@@ -353,6 +439,14 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
   jump.listeners.get('click')();
   assert.equal(ui.byId('combat-time').value, '28.00');
 
+  entry.commonProductionMs = 100020;
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /shared production cutoff differs from the matrix summary/);
+  assert.equal(ui.byId('combat-time').value, '28.00');
+
+  entry.commonProductionMs = 100000;
   entry.status = 'completed';
   await folder.listeners.get('change')();
   selector.value = '0';
@@ -652,6 +746,7 @@ test('batch results expose partial and unavailable pairs without loading their l
   assert.match(rows.children[1].contents, /Failed\nMap unavailable/);
   assert.match(rows.children[2].contents, /Missing logs/);
   assert.match(rows.children[3].contents, /Pending/);
+  assert.equal(rows.children[0].children.at(-1).contents, '—');
   assert.match(ui.byId('status').contents, /Simulated example data/);
 
   folder.files = [matrixFile('summary.json', {version: 2})];

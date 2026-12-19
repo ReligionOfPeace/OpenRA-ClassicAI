@@ -1,5 +1,6 @@
 from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
+import csv
 import hashlib
 import io
 import json
@@ -49,6 +50,29 @@ class CombatComparisonTests(unittest.TestCase):
         self.assertIn("No common window", text)
         self.assertIn("A opening contact —, 1 losses", text)
         self.assertIn("B first attack unobserved through 6.00 s", text)
+
+
+    def test_production_comparison_counts_events_at_the_exact_shared_endpoint(self):
+        short = match(None, 101)
+        long = match(None, 110)
+        for run in (short, long):
+            run["setup"]["timestepMs"] = 3
+            run["observation"]["exact"] = True
+            run["economy"] = {
+                "samples": [{"tick": 99, "productionPaid": 200, "productionRefunded": 0}],
+                "jobs": [{"queuedAt": 100, "completedAt": 101}],
+            }
+        long["economy"]["jobs"].append({"queuedAt": 102, "completedAt": 103})
+        long["economy"]["samples"].append({"tick": 102, "productionPaid": 350, "productionRefunded": 0})
+
+        text = self.compare(short, long)
+        individual, shared = text.split("Production through the shared match cutoff at 0.303 s")
+        self.assertIn("B   2 queued    2 completed", individual)
+        self.assertIn("350 paid", individual)
+        self.assertIn("A   1 queued    1 completed", shared)
+        self.assertIn("B   1 queued    1 completed", shared)
+        self.assertNotIn("350 paid", shared)
+        self.assertEqual(shared.count("funds sampled at 0.297 s"), 2)
 
 
 class SavedComparisonTests(unittest.TestCase):
@@ -141,6 +165,7 @@ class MatrixTests(unittest.TestCase):
             self.assertIn("test failure", failed["error"])
             self.assertEqual(no_attack["status"], "completed")
             self.assertIsNone(no_attack["commonFollowUpMs"])
+            self.assertIsNone(no_attack["commonProductionMs"])
             self.assertIsNone(no_attack["runs"][1]["firstAttackMs"])
             self.assertEqual([entry["seed"] for entry in (first, second)], [42, 43])
             self.assertEqual(first["commonFollowUpMs"], 2000)
@@ -294,6 +319,65 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertIn("warwind.oramap,42,completed,verified,2,4,2000,4000,2000", output)
         with redirect_stdout(io.StringIO()):
             self.assertEqual(main([f"--verify-matrix={self.viewer}"]), 0)
+
+    def test_production_csv_uses_each_attempts_own_shared_endpoint(self):
+        first = self.timeout_attempt("first", 290)
+        first["observations"] = [record["observation"] for record in first["runs"]]
+        self.pair["firstAttempt"] = first
+        for record in [*first["runs"], *self.pair["runs"]]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            end = run["observation"]["observedThroughTick"]
+            run["economy"] = {
+                "samples": [{"tick": 100, "productionPaid": 400, "productionRefunded": 0},
+                            {"tick": end, "productionPaid": 600, "productionRefunded": 50}],
+                "jobs": [{"queuedAt": 100, "completedAt": 290 if end == 290 else 300}],
+            }
+            self.write_log(record, run)
+
+        first["commonProductionMs"] = 5800
+        self.pair["commonProductionMs"] = 6000
+        code, output, errors = self.verify("--production-csv")
+        self.assertEqual((code, errors), (0, ""))
+        archived_a, archived_b, final_a, final_b = list(csv.DictReader(io.StringIO(output)))
+        self.assertEqual((archived_a["attempt"], archived_b["attempt_status"]), ("First attempt", "incomplete"))
+        self.assertEqual((archived_a["shared_production_ms"], archived_b["shared_provisional"]), ("5800", "True"))
+        self.assertEqual((archived_a["recorded_sample_ms"], archived_a["shared_sample_ms"]), ("6000", "2000"))
+        self.assertEqual((archived_a["shared_completed"], archived_b["shared_completed"]), ("0", "1"))
+        self.assertEqual((final_a["attempt"], final_b["attempt_status"]), ("Current", "completed"))
+        self.assertEqual((final_a["shared_production_ms"], final_b["shared_provisional"]), ("6000", "False"))
+        self.assertEqual((final_a["shared_completed"], final_b["shared_completed"]), ("1", "1"))
+
+        first["commonProductionMs"] = 6000
+        code, _, errors = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("First attempt: Shared production cutoff differs", errors)
+
+    def test_production_csv_uses_blanks_for_unrecorded_production(self):
+        record = self.pair["runs"][0]
+        run = json.loads((self.viewer / record["log"]).read_bytes())
+        run["economy"] = {"samples": [{"tick": 100, "productionPaid": 0, "productionRefunded": 0}], "jobs": []}
+        self.write_log(record, run)
+        code, output, errors = self.verify("--production-csv")
+        self.assertEqual((code, errors), (0, ""))
+        a, b = list(csv.DictReader(io.StringIO(output)))
+        self.assertEqual((a["recorded_queued"], b["recorded_queued"]), ("0", ""))
+        self.assertEqual((a["shared_production_ms"], b["shared_paid"]), ("", ""))
+
+        run["economy"]["samples"].append({"tick": 90, "productionPaid": 0, "productionRefunded": 0})
+        self.write_log(record, run)
+        code, output, errors = self.verify("--production-csv")
+        self.assertEqual(code, 1)
+        self.assertIn("Invalid production checkpoint", errors)
+        self.assertEqual(list(csv.DictReader(io.StringIO(output))), [])
+
+    def test_production_csv_reports_fallback_only_once(self):
+        first = self.timeout_attempt("first", 290)
+        first["observations"] = [record["observation"] for record in first["runs"]]
+        self.pair.update(first, firstAttempt=first, retryError="Client failed to start.")
+        code, output, errors = self.verify("--production-csv")
+        self.assertEqual((code, errors), (1, ""))
+        self.assertEqual([row["attempt"] for row in csv.DictReader(io.StringIO(output))],
+                         ["First attempt", "First attempt"])
 
     def test_verifies_difficulty_against_both_logs(self):
         self.summary["difficulty"] = "classic-hard"
@@ -485,7 +569,7 @@ class MatrixVerificationTests(unittest.TestCase):
         run["observation"].update(stopReason="wall_timeout", exact=False, observedThroughTick=290)
         record["observation"] = run["observation"]
         self.write_log(record, run)
-        self.pair.update(status="incomplete", commonFollowUpMs=1800)
+        self.pair.update(status="incomplete", commonFollowUpMs=1800, commonProductionMs=None)
         self.assertEqual(self.verify()[2], "")
         retry_input = runner["prepare_matrix_retry"]
         options = Namespace(retry_matrix=self.viewer, timeout=120, platform=None, checkpoint_ticks=None)
@@ -497,6 +581,7 @@ class MatrixVerificationTests(unittest.TestCase):
             output = Path(directory)
             archived = runner["copy_source_attempt"](output, "pair-001", self.viewer.resolve(), attempts[launches[0]][0])
             self.assertEqual(archived["commonFollowUpMs"], 1800)
+            self.assertIsNone(archived["commonProductionMs"])
             for previous, copied in zip(self.pair["runs"], archived["runs"]):
                 self.assertEqual((output / copied["log"]).read_bytes(), (self.viewer / previous["log"]).read_bytes())
             runner["verify_archived_attempts"](output.resolve(), self.summary, {"seed": 42, "sourceAttempt": archived})
@@ -592,8 +677,10 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertEqual([item["commonFollowUpMs"] for item in copied_history], [1600, 1700, 1800])
         self.assertEqual(len({run["log"] for item in copied_history for run in item["runs"]}), 6)
         runner["verify_archived_attempts"](viewer, summary, entry)
-        for before, after in zip(original, copied_history, strict=True):
-            for original_log, copied_log in zip(before["runs"], after["runs"], strict=True):
+        self.assertEqual(len(original), len(copied_history))
+        for before, after in zip(original, copied_history):
+            self.assertEqual(len(before["runs"]), len(after["runs"]))
+            for original_log, copied_log in zip(before["runs"], after["runs"]):
                 self.assertEqual((self.viewer / original_log["log"]).read_bytes(),
                                  (viewer / copied_log["log"]).read_bytes())
 
