@@ -214,9 +214,9 @@ to open both logs together. Expand **Batch results** and use **Open pair**
 to load an available attempt directly from its row. The row button marks
 the attempt currently loaded. Select a cutoff value in that row to load the
 pair and jump there. **Back to Batch results** returns to the cutoff control
-that opened the comparison. The table shows first attack
-times, each run's endpoint, shared combat and production cutoffs, and the
-status of pairs that are still recording or could not be loaded. Combat
+that opened the comparison or to **Open pair** for the current attempt.
+The table shows first attack times, each run's endpoint, shared combat and
+production cutoffs, and the status of pairs still recording or unavailable. Combat
 coverage is measured after each first attack order. Production coverage
 uses the shared match clock. Older manifests show a dash in the production
 column. Opening a pair derives production coverage from its logs and
@@ -230,8 +230,8 @@ and tick limit against those fields when the manifest provides them. Both
 logs must agree on the remaining recorded controls, including lobby options.
 A pair's status must agree with the recorded stop reasons. **Log checksums
 verified** confirms both files matched their manifest. Use the command-line
-verifier when browser checksum verification
-is unavailable. Re-select the same folder to read a newer manifest. When
+verifier when browser checksum verification is unavailable. Re-select the
+same folder to read a newer manifest. When
 the new manifest contains the currently selected attempt with the same
 verified log hashes, both clocks keep their positions and the new results
 become available in the table and picker.

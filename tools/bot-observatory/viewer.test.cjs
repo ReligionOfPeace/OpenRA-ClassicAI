@@ -369,6 +369,11 @@ test('matrix picker loads completed pairs and excludes unavailable entries', asy
   assert.match(ui.byId('status').contents, /Two imported runs/);
   assert.match(ui.byId('comparison').contents, /Matrix Run B/);
   assert.equal(ui.byId('matrix-status').contents, 'Loaded a.json and b.json.');
+  const currentButton = ui.byId('matrix-rows').children[1].children[2].children.at(-1);
+  const back = ui.byId('combat-matrix-return');
+  back.listeners.get('click')();
+  assert.equal(currentButton.focused, true);
+  assert.equal(ui.byId('matrix-overview').open, true);
 
   summary.pairs[1].commonFollowUpMs += 20;
   await folder.listeners.get('change')();

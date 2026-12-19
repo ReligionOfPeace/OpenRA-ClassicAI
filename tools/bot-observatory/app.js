@@ -185,7 +185,6 @@ const matrixStatus = document.querySelector('#matrix-status');
 const matrixOverview = document.querySelector('#matrix-overview');
 const matrixContext = document.querySelector('#matrix-context');
 const matrixRows = document.querySelector('#matrix-rows');
-const matrixSummary = document.querySelector('#matrix-summary');
 const matrixReturnButtons = ['combat', 'economy'].map(kind => document.querySelector('#' + kind + '-matrix-return'));
 const runs = [...samples];
 let usingExample = [true, true];
@@ -362,7 +361,7 @@ function setActiveMatrixPair(pair) {
 for (const button of matrixReturnButtons) {
   button.addEventListener('click', () => {
     matrixOverview.open = true;
-    (matrixCutoffOrigin ?? matrixSummary).focus();
+    (matrixCutoffOrigin ?? activeMatrixPair?.button)?.focus();
   });
 }
 
