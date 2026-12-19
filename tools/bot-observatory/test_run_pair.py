@@ -677,8 +677,10 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertEqual([item["commonFollowUpMs"] for item in copied_history], [1600, 1700, 1800])
         self.assertEqual(len({run["log"] for item in copied_history for run in item["runs"]}), 6)
         runner["verify_archived_attempts"](viewer, summary, entry)
-        for before, after in zip(original, copied_history, strict=True):
-            for original_log, copied_log in zip(before["runs"], after["runs"], strict=True):
+        self.assertEqual(len(original), len(copied_history))
+        for before, after in zip(original, copied_history):
+            self.assertEqual(len(before["runs"]), len(after["runs"]))
+            for original_log, copied_log in zip(before["runs"], after["runs"]):
                 self.assertEqual((self.viewer / original_log["log"]).read_bytes(),
                                  (viewer / copied_log["log"]).read_bytes())
 
