@@ -85,7 +85,7 @@ class MapProfileTests(unittest.TestCase):
             utility = engine / "bin/OpenRA.Utility.dll"
             utility.parent.mkdir()
             utility.touch()
-            args = Namespace(benchmark=False, map=map_path.name, opponent="turtle", difficulty="classic-hard",
+            args = Namespace(benchmark=False, map=map_path.name, opponent="turtle", bot="turtle", difficulty="classic-hard",
                              engine=engine, dotnet="dotnet")
             map_uid = "a" * 40
             with patch("subprocess.run") as run:
@@ -94,6 +94,7 @@ class MapProfileTests(unittest.TestCase):
                 profile = prepare_profile(args, engine)
                 self.assertEqual(run.call_args.args[0][-2:], ["--map-hash", str(map_path.resolve())])
             self.assertIn("\tMap: " + map_uid, profile.settings)
+            self.assertIn("\t\tturtle: Multi0", profile.settings)
             self.assertIn("\t\tturtle: Multi1", profile.settings)
             self.assertIn("custom-difficulty: classic-hard", profile.settings)
             self.assertEqual(profile.opponent, "turtle/russia/2")
@@ -112,7 +113,7 @@ class MatrixTests(unittest.TestCase):
                 engine=root, output=root, seeds=[42, 43], seed=42,
                 maps=["blitz.oramap", "warwind.oramap"], map=None,
                 intervals=[2, 4], max_ticks=300, timeout=120, opponent="normal",
-                benchmark=False, difficulty="classic-normal", isolate_bot_random=True, stop_at_objectives=False, platform=None, retry_timeout=None, checkpoint_ticks=250,
+                benchmark=False, bot="rush", difficulty="classic-normal", isolate_bot_random=True, stop_at_objectives=False, platform=None, retry_timeout=None, checkpoint_ticks=250,
             )
 
             def run_case(pair, session):
@@ -153,7 +154,7 @@ class MatrixTests(unittest.TestCase):
             args = Namespace(
                 engine=root, output=root, seeds=[42], seed=42, maps=None, map="warwind.oramap",
                 intervals=[2, 4], max_ticks=300, timeout=120, retry_timeout=200,
-                opponent="normal", benchmark=False, difficulty="classic-normal", isolate_bot_random=True, stop_at_objectives=False, platform=None, checkpoint_ticks=None,
+                opponent="normal", benchmark=False, bot="rush", difficulty="classic-normal", isolate_bot_random=True, stop_at_objectives=False, platform=None, checkpoint_ticks=None,
             )
             calls = []
 
@@ -196,7 +197,7 @@ class MatrixTests(unittest.TestCase):
             args = Namespace(
                 engine=root, output=root, seed=42, seeds=[42], maps=["warwind.oramap"], map=None,
                 intervals=[2, 4], max_ticks=300, timeout=120, retry_timeout=200, opponent="normal",
-                benchmark=False, difficulty="classic-normal", isolate_bot_random=True, stop_at_objectives=False,
+                benchmark=False, bot="rush", difficulty="classic-normal", isolate_bot_random=True, stop_at_objectives=False,
                 platform=None, checkpoint_ticks=250,
             )
 
@@ -308,6 +309,22 @@ class MatrixVerificationTests(unittest.TestCase):
 
         self.summary["difficulty"] = None
         with self.assertRaisesRegex(ValueError, "invalid Classic difficulty"):
+            runner["parse_matrix_summary"](json.dumps(self.summary))
+
+    def test_verifies_recorded_bot_profile_against_both_logs(self):
+        self.summary["bot"] = "turtle"
+        code, _, errors = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("Match setup or endpoint differs", errors)
+
+        for record in self.pair["runs"]:
+            run = json.loads((self.viewer / record["log"]).read_bytes())
+            run["setup"]["botType"] = "turtle"
+            self.write_log(record, run)
+        self.assertEqual(self.verify()[0], 0)
+
+        self.summary["bot"] = "unknown"
+        with self.assertRaisesRegex(ValueError, "invalid recorded bot profile"):
             runner["parse_matrix_summary"](json.dumps(self.summary))
 
     def test_rejects_modified_log_and_stale_cutoff(self):
@@ -426,6 +443,7 @@ class MatrixVerificationTests(unittest.TestCase):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["requestedCheckpointTicks"] = 250
             manifest["difficulty"] = "classic-normal"
+            manifest["bot"] = "rush"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             flags = ["--compare-matrices", str(self.viewer), str(candidate)]
             output = io.StringIO()
@@ -452,6 +470,14 @@ class MatrixVerificationTests(unittest.TestCase):
                 main(flags)
             self.assertEqual(result.exception.code, 1)
             self.assertIn("Matrix settings differ: difficulty", errors.getvalue())
+
+            manifest.update(difficulty="classic-normal", bot="naval")
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            errors = io.StringIO()
+            with redirect_stderr(errors), self.assertRaises(SystemExit) as result:
+                main(flags)
+            self.assertEqual(result.exception.code, 1)
+            self.assertIn("Matrix settings differ: bot", errors.getvalue())
 
     def test_retry_archives_verified_source_logs_and_reruns_damaged_sources(self):
         record = self.pair["runs"][1]
@@ -621,9 +647,10 @@ class MatrixVerificationTests(unittest.TestCase):
         self.summary["platform"] = "Default"
         self.summary["stopAtObjectives"] = True
         self.summary["difficulty"] = "classic-hard"
+        self.summary["bot"] = "turtle"
         for record in self.pair["runs"]:
             run = json.loads((self.viewer / record["log"]).read_bytes())
-            run["setup"].update(stopAtObjectives=True, difficulty="classic-hard")
+            run["setup"].update(stopAtObjectives=True, difficulty="classic-hard", botType="turtle")
             self.write_log(record, run)
         self.summary["pairs"].extend((
             {"map": "warwind.oramap", "seed": 43, "status": "failed"},
@@ -654,7 +681,7 @@ class MatrixVerificationTests(unittest.TestCase):
                              ([2, 4], "normal", 300, 90))
             self.assertTrue(config.isolate_bot_random)
             self.assertTrue(config.stop_at_objectives)
-            self.assertEqual(config.difficulty, "classic-hard")
+            self.assertEqual((config.difficulty, config.bot), ("classic-hard", "turtle"))
             self.assertEqual(config.checkpoint_ticks, 250)
             self.assertEqual(source.read_bytes(), metadata)
 
@@ -663,6 +690,10 @@ class MatrixVerificationTests(unittest.TestCase):
                 main(args + ["--difficulty", "classic-easy"])
             self.assertEqual(error.exception.code, 2)
             self.assertIn("inherits match controls", errors.getvalue())
+
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                main(args + ["--bot", "naval"])
+            self.assertEqual(error.exception.code, 2)
 
             self.pair["runs"][0]["sha256"] = "0" * 64
             source.write_text(json.dumps(self.summary), encoding="utf-8")

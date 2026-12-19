@@ -73,12 +73,13 @@ test('viewer loads a historical match through the file input', async () => {
   assert.match(ui.byId('status').contents, /imported/i);
 });
 
-test('viewer displays the recorded difficulty for an individual log', async () => {
+test('viewer displays the recorded difficulty and bot style for an individual log', async () => {
   const ui = viewer();
   const run = ui.sample();
   run.setup.difficulty = 'classic-hard';
+  run.setup.botType = 'naval';
   await ui.load(run);
-  assert.match(ui.byId('comparison').contents, /Classic Hard/);
+  assert.match(ui.byId('comparison').contents, /Classic Hard · Bot naval/);
   await ui.load(ui.sample(), 'b');
   assert.match(ui.byId('status').contents, /Differences in difficulty/);
 });
@@ -299,6 +300,15 @@ test('matrix picker loads completed pairs and excludes unavailable entries', asy
   assert.match(ui.byId('matrix-status').contents, /Invalid Classic difficulty/);
 
   delete summary.difficulty;
+  summary.bot = 'turtle';
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-context').contents, /Recorded bot turtle/);
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /recorded bot profile differs from the matrix summary/);
+  assert.match(ui.byId('comparison').contents, /Matrix Run B/);
+
+  delete summary.bot;
   summary.stopAtObjectives = true;
   await folder.listeners.get('change')();
   assert.match(ui.byId('matrix-context').contents, /Stop at objectives/);

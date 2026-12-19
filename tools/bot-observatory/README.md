@@ -88,20 +88,25 @@ python3 /path/to/bot-observatory/run-pair.py /path/to/OpenRA-ClassicAI \
   --output ./observatory-runs --seed 42 --intervals 2 4
 ```
 
-The profile runs a Rush bot at spawn 1 against a Normal bot at spawn 2. Both use
-Classic Normal by default. Use `--difficulty classic-easy` or `--difficulty classic-hard`
-to select a different preset on stock maps. The fixed benchmark stays on Classic Normal.
-Matrices record the selected preset, and retries inherit it from the original matrix.
-Legacy matrices without the field are treated as Classic Normal. The verifier and
-viewer check the preset against the recorded matches. The viewer shows the
-recorded difficulty on each run and in the batch results. `--intervals` overrides
-the recorded bot's update interval. Other preset behavior still applies, including
-the order quotient and enabled bot modules. Classic Easy gives gameplay bonuses
-to human players, whose bonuses require a human-player test. Each run ends when the match ends,
-all four milestones occur, or the wall-clock timeout expires. You can also
-set a simulation cutoff with `--max-ticks`. Import the two `match-*.json`
-files in the viewer. Missing events appear as dashes. The comparison reports
-`B − A`. A positive value means the event happened later in B.
+The profile records a Rush bot at spawn 1 against a Normal bot at spawn 2 by
+default. Use `--bot` to record a different bot style and `--opponent` to
+select its opponent. Both accept `rush`, `normal`, `turtle`, and `naval`.
+Both bots use Classic Normal by default. Use `--difficulty classic-easy` or
+`--difficulty classic-hard` to select a different preset on stock maps. The
+fixed benchmark uses Rush on Classic Normal.
+
+The viewer displays the recorded bot style and difficulty. Matrices store both
+settings, the verifier checks them against the logs, and retries inherit them.
+Legacy matrices without these fields use Rush and Classic Normal. The
+`--intervals` flag overrides the recorded bot's update interval. Other preset
+behavior still applies, including the order quotient and enabled bot modules.
+Classic Easy gives gameplay bonuses to human players.
+
+Each run ends when the match ends, all four milestones occur, or the wall-clock
+timeout expires. You can also set a simulation cutoff with `--max-ticks`.
+Import the two `match-*.json` files in the viewer. Missing events appear as
+dashes. The comparison reports `B − A`. A positive value means the event happened
+later in B.
 
 The exporter can also be enabled in a manually configured local `ra-classic`
 skirmish. Set `OPENRA_OBSERVATORY_DIR` to a writable directory before launching
@@ -202,7 +207,8 @@ nonzero if any pair still fails or stops unexpectedly.
 
 Point the runner at a saved matrix's viewer folder to create a fresh batch
 containing only unfinished pairs. The retry keeps the source map and seed
-combinations, bot intervals, difficulty, opponent, random stream, and tick limit.
+combinations, recorded bot style, bot intervals, difficulty, opponent, random stream,
+and tick limit.
 The source wall-clock limit and platform are used by default. Pass
 `--timeout` to give slow matches more time.
 
@@ -244,7 +250,8 @@ status 1. CSV uses integer milliseconds and leaves unobserved values blank.
 
 To check that a change in checkpoint frequency leaves final logs identical,
 compare two complete exports from the same build with the same maps, seeds,
-intervals, tick limit, difficulty, opponent, objective-stopping setting, and random settings.
+intervals, tick limit, difficulty, recorded bot style, opponent, objective-stopping setting,
+and random settings.
 
 ```sh
 python3 tools/bot-observatory/run-pair.py --compare-matrices ./baseline/viewer ./candidate/viewer

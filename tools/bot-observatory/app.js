@@ -13,6 +13,8 @@ const classicDifficultyLabels = new Map([
   ['classic-hard', 'Classic Hard'],
 ]);
 
+const botProfiles = ['rush', 'normal', 'turtle', 'naval'];
+
 const setup = {
   map: 'Example map',
   seed: 42,
@@ -264,9 +266,8 @@ function render() {
       textContent: run.setup.map + ' · seed ' + run.setup.seed +
         ' · interval ' + run.setup.botTickInterval + ' ticks',
     }));
-    column.append(Object.assign(document.createElement('small'), {
-      textContent: classicDifficultyLabels.get(run.setup.difficulty) ?? run.setup.difficulty,
-    }));
+    const difficulty = classicDifficultyLabels.get(run.setup.difficulty) ?? run.setup.difficulty;
+    cell(column, 'small', run.setup.botType ? difficulty + ' · Bot ' + run.setup.botType : difficulty);
     const summary = observationSummary(run);
     if (summary || !usingExample[index]) {
       cell(column, 'small', summary || 'Observation endpoint unavailable');
@@ -421,7 +422,10 @@ matrixFolder.addEventListener('change', async () => {
     if (!classicDifficultyLabels.has(difficulty) ||
         (summary.opponent === 'observatory-fixed' && difficulty !== 'classic-normal'))
       throw new Error('Invalid Classic difficulty in the matrix summary.');
-    const controls = {difficulty, stopAtObjectives: summary.stopAtObjectives ?? false};
+    const bot = summary.bot === undefined ? 'rush' : summary.bot;
+    if (!botProfiles.includes(bot) || (summary.opponent === 'observatory-fixed' && bot !== 'rush'))
+      throw new Error('Invalid recorded bot profile in the matrix summary.');
+    const controls = {bot, difficulty, stopAtObjectives: summary.stopAtObjectives ?? false};
     if (version !== matrixVersion) return;
 
     matrixPair.replaceChildren();
@@ -458,6 +462,7 @@ matrixFolder.addEventListener('change', async () => {
     matrixOverview.hidden = !matrixRows.children.length;
     matrixContext.textContent = [
       classicDifficultyLabels.get(difficulty),
+      'Recorded bot ' + bot,
       summary.stopAtObjectives === true ? 'Stop at objectives' : '',
       typeof summary.opponent === 'string' ? 'Opponent ' + summary.opponent : '',
       Number.isSafeInteger(summary.maxTicks) && summary.maxTicks > 0 ? 'Tick limit ' + summary.maxTicks.toLocaleString() : '',
@@ -532,6 +537,8 @@ matrixPair.addEventListener('change', async () => {
       throw new Error('The objective-stopping setting differs from the matrix summary.');
     if (loaded.some(run => run.setup.difficulty !== controls.difficulty))
       throw new Error('The Classic difficulty differs from the matrix summary.');
+    if (loaded.some(run => (run.setup.botType ?? 'rush') !== controls.bot))
+      throw new Error('The recorded bot profile differs from the matrix summary.');
     checkMatrixTiming(entry, loaded);
     if (entry.status === 'completed' && loaded.some(run => !run.observation.exact))
       throw new Error('A completed pair needs exact observation endpoints.');
