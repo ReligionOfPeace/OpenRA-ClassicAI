@@ -239,9 +239,9 @@ checksums. **Back to Batch results** still returns to the cutoff that opened the
 available. If rereading the logs fails, the comparison stays visible with a
 verification error. Reopen the repaired folder to restore the selection.
 
-A completed pair may still have a null cutoff if either first attack was
-unobserved. A failed pair leaves its logs in place, and the remaining pairs
-still run. Add `--retry-timeout` with a value greater than `--timeout` to
+When a first attack was unobserved, the picker lists the shared
+production cutoff if both logs cover production. A failed pair leaves its
+logs in place, and the remaining pairs still run. Add `--retry-timeout` with a value greater than `--timeout` to
 retry once when a log records a wall-clock timeout. The runner keeps the
 original attempt in the portable viewer folder and records its endpoints
 and checksums in the summary. While the retry is running, you can open the

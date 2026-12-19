@@ -421,8 +421,11 @@ function addMatrixPair(entry, map, attempt, files, controls) {
 
   const incomplete = entry.status === 'incomplete';
   if ((!incomplete && entry.status !== 'completed') || !available) return;
-  const cutoff = matrixTime(entry.commonFollowUpMs);
-  const coverage = cutoff ? cutoff + (incomplete ? ' provisional cutoff' : ' shared cutoff') : 'No shared cutoff';
+  const combat = matrixTime(entry.commonFollowUpMs);
+  const cutoff = combat || matrixTime(entry.commonProductionMs);
+  const scope = incomplete ? 'provisional' : 'shared';
+  const kind = combat ? '' : ' production';
+  const coverage = cutoff ? cutoff + ' ' + scope + kind + ' cutoff' : 'No shared cutoff';
   const attemptLabel = [map + ' · seed ' + entry.seed, attempt].filter(Boolean).join(' · ');
   const label = [attemptLabel, incomplete ? 'Incomplete' : '', coverage].filter(Boolean).join(' · ');
   const value = String(matrixPairs.length);

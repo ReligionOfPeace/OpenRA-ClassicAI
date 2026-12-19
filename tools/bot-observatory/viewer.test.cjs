@@ -999,3 +999,34 @@ test('an unreadable older manifest leaves a newer batch in place', async () => {
   assert.match(ui.byId('matrix-rows').contents, /warwind/);
   assert.match(ui.byId('matrix-status').contents, /no recorded pairs with both logs/);
 });
+
+test('the batch picker labels a production cutoff when neither first attack was observed', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  a.events = a.events.filter(event => event.type !== 'attack_order' && event.type !== 'enemy_contact');
+  delete a.combatTimeline;
+  delete a.squadTimeline;
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const files = [a, b].map((run, index) => {
+    const log = index === 0 ? 'a.json' : 'b.json';
+    return {log, interval: run.setup.botTickInterval, observation: run.observation,
+      firstAttackTick: null, firstAttackMs: null};
+  });
+  folder.files = [
+    matrixFile('summary.json', {version: 1, pairs: [{map: 'blitz.oramap', seed: 42, status: 'completed',
+      commonFollowUpMs: null, commonProductionMs: 100000, runs: files}]}),
+    matrixFile('a.json', a),
+    matrixFile('b.json', b),
+  ];
+  await folder.listeners.get('change')();
+
+  assert.match(ui.byId('matrix-pair').contents, /100\.00 s shared production cutoff/);
+  const row = ui.byId('matrix-rows').children[0];
+  assert.equal(row.children.at(-2).contents, 'Unavailable');
+  await row.children.at(-1).children[0].listeners.get('click')();
+  assert.match(ui.byId('matrix-status').contents, /Loaded a.json and b.json/);
+  assert.equal(ui.byId('combat-content').hidden, true);
+  assert.equal(ui.byId('economy-position').value, '100.00');
+});
