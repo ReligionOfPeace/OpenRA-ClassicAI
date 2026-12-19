@@ -547,6 +547,23 @@ class MatrixVerificationTests(unittest.TestCase):
             self.assertIn("interval 4: different JSON", output.getvalue())
             self.assertIn("1/2 match logs byte-identical.", output.getvalue())
 
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main([*flags, "--details"]), 1)
+            self.assertIn("JSON values match. The original bytes differ.", output.getvalue())
+
+            decoded = json.loads(data)
+            decoded["label"] = "Changed match label"
+            decoded["testMarker"] = None
+            data = json.dumps(decoded).encode("utf-8")
+            log.write_bytes(data)
+            record["sha256"] = hashlib.sha256(data).hexdigest()
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main([*flags, "--details"]), 1)
+            self.assertIn("Changed fields: label, testMarker", output.getvalue())
+
             manifest["difficulty"] = "classic-hard"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             errors = io.StringIO()

@@ -724,6 +724,7 @@ def complete_matrix_pairs(viewer, summary, selected=None):
 def compare_matrices(argv):
     parser = argparse.ArgumentParser(description="Check whether recorded matrix pairs have byte-identical match logs.")
     parser.add_argument("--compare-matrices", type=Path, nargs=2, required=True, metavar=("BASELINE", "CANDIDATE"))
+    parser.add_argument("--details", action="store_true", help="Report which saved JSON fields differ in changed logs")
     args, selected = parse_matrix_pair_args(parser, argv)
     folders = [folder.resolve() for folder in args.compare_matrices]
     try:
@@ -757,6 +758,19 @@ def compare_matrices(argv):
                 result += (f" ({left['stopReason']} at tick {left['observedThroughTick']} versus "
                            f"{right['stopReason']} at tick {right['observedThroughTick']})")
             print(f"{map_name} seed {seed}, interval {reference['interval']}: {result}")
+            if args.details and not same:
+                try:
+                    first, second = (read_matrix_log(folder, record)
+                                     for folder, record in zip(folders, (reference, comparison)))
+                except MATRIX_DATA_ERRORS as error:
+                    parser.exit(1, f"Could not read comparison details: {error}\n")
+                missing = object()
+                changed_fields = [key for key in sorted(first.keys() | second.keys())
+                                  if first.get(key, missing) != second.get(key, missing)]
+                if changed_fields:
+                    print("  Changed fields: " + ", ".join(changed_fields))
+                else:
+                    print("  JSON values match. The original bytes differ.")
     total = 2 * len(a)
     print(f"{identical}/{total} match logs byte-identical.")
     return 0 if identical == total else 1
