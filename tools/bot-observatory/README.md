@@ -89,7 +89,14 @@ python3 /path/to/bot-observatory/run-pair.py /path/to/OpenRA-ClassicAI \
 ```
 
 The profile runs a Rush bot at spawn 1 against a Normal bot at spawn 2. Both use
-the Classic Normal difficulty preset. Each run ends when the match ends,
+Classic Normal by default. Use `--difficulty classic-easy` or `--difficulty classic-hard`
+to select a different preset on stock maps. The fixed benchmark stays on Classic Normal.
+Matrices record the selected preset, and retries inherit it from the original matrix.
+Legacy matrices without the field are treated as Classic Normal. The verifier and
+viewer check the preset against the recorded matches. The viewer shows the
+recorded difficulty on each run and in the batch results. Classic Easy changes human
+player rules, so bot-only runs verify its selection and recording. Each run ends
+when the match ends,
 all four milestones occur, or the wall-clock timeout expires. You can also
 set a simulation cutoff with `--max-ticks`. Import the two `match-*.json`
 files in the viewer. Missing events appear as dashes. The comparison reports
@@ -194,7 +201,7 @@ nonzero if any pair still fails or stops unexpectedly.
 
 Point the runner at a saved matrix's viewer folder to create a fresh batch
 containing only unfinished pairs. The retry keeps the source map and seed
-combinations, bot intervals, opponent, random stream, and tick limit.
+combinations, bot intervals, difficulty, opponent, random stream, and tick limit.
 The source wall-clock limit and platform are used by default. Pass
 `--timeout` to give slow matches more time.
 
@@ -236,7 +243,7 @@ status 1. CSV uses integer milliseconds and leaves unobserved values blank.
 
 To check that a change in checkpoint frequency leaves final logs identical,
 compare two complete exports from the same build with the same maps, seeds,
-intervals, tick limit, opponent, objective-stopping setting, and random settings.
+intervals, tick limit, difficulty, opponent, objective-stopping setting, and random settings.
 
 ```sh
 python3 tools/bot-observatory/run-pair.py --compare-matrices ./baseline/viewer ./candidate/viewer

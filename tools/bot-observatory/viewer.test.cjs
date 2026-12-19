@@ -73,6 +73,16 @@ test('viewer loads a historical match through the file input', async () => {
   assert.match(ui.byId('status').contents, /imported/i);
 });
 
+test('viewer displays the recorded difficulty for an individual log', async () => {
+  const ui = viewer();
+  const run = ui.sample();
+  run.setup.difficulty = 'classic-hard';
+  await ui.load(run);
+  assert.match(ui.byId('comparison').contents, /Classic Hard/);
+  await ui.load(ui.sample(), 'b');
+  assert.match(ui.byId('status').contents, /Differences in difficulty/);
+});
+
 test('viewer identifies an exact objective endpoint and requires recorded opt-in', async () => {
   const ui = viewer();
   const run = ui.sample();
@@ -276,6 +286,19 @@ test('matrix picker loads completed pairs and excludes unavailable entries', asy
   assert.match(ui.byId('comparison').contents, /Matrix Run B/);
 
   summary.pairs[1].commonFollowUpMs -= 20;
+  summary.difficulty = 'classic-hard';
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-context').contents, /Classic Hard/);
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /Classic difficulty differs from the matrix summary/);
+  assert.match(ui.byId('comparison').contents, /Matrix Run B/);
+
+  summary.difficulty = null;
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /Invalid Classic difficulty/);
+
+  delete summary.difficulty;
   summary.stopAtObjectives = true;
   await folder.listeners.get('change')();
   assert.match(ui.byId('matrix-context').contents, /Stop at objectives/);

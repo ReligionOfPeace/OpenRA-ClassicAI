@@ -7,6 +7,12 @@ const milestones = [
   ['enemy_contact', 'First enemy contact'],
 ];
 
+const classicDifficultyLabels = new Map([
+  ['classic-easy', 'Classic Easy'],
+  ['classic-normal', 'Classic Normal'],
+  ['classic-hard', 'Classic Hard'],
+]);
+
 const setup = {
   map: 'Example map',
   seed: 42,
@@ -258,6 +264,9 @@ function render() {
       textContent: run.setup.map + ' · seed ' + run.setup.seed +
         ' · interval ' + run.setup.botTickInterval + ' ticks',
     }));
+    column.append(Object.assign(document.createElement('small'), {
+      textContent: classicDifficultyLabels.get(run.setup.difficulty) ?? run.setup.difficulty,
+    }));
     const summary = observationSummary(run);
     if (summary || !usingExample[index]) {
       cell(column, 'small', summary || 'Observation endpoint unavailable');
@@ -367,7 +376,7 @@ function renderBatchRow(entry, map, available, attempt) {
   cell(row, 'td', cutoffText);
 }
 
-function addMatrixPair(entry, map, attempt, files, stopAtObjectives) {
+function addMatrixPair(entry, map, attempt, files, controls) {
   const pairFiles = Array.isArray(entry.runs) ? entry.runs.map(run => files.get(run?.log)) : [];
   const available = pairFiles.length === 2 && pairFiles.every(Boolean);
   renderBatchRow(entry, map, available, attempt);
@@ -379,7 +388,7 @@ function addMatrixPair(entry, map, attempt, files, stopAtObjectives) {
   const label = [map + ' · seed ' + entry.seed, attempt, incomplete ? 'Incomplete' : '', coverage]
     .filter(Boolean).join(' · ');
   cell(matrixPair, 'option', label).value = String(matrixPairs.length);
-  matrixPairs.push({entry, files: pairFiles, stopAtObjectives, attempt});
+  matrixPairs.push({entry, files: pairFiles, controls, attempt});
 }
 
 matrixFolder.addEventListener('click', () => {
@@ -408,6 +417,11 @@ matrixFolder.addEventListener('change', async () => {
       throw new Error('Expected a version 1 matrix summary.');
     if (summary.stopAtObjectives !== undefined && typeof summary.stopAtObjectives !== 'boolean')
       throw new Error('Invalid objective-stopping setting in the matrix summary.');
+    const difficulty = summary.difficulty === undefined ? 'classic-normal' : summary.difficulty;
+    if (!classicDifficultyLabels.has(difficulty) ||
+        (summary.opponent === 'observatory-fixed' && difficulty !== 'classic-normal'))
+      throw new Error('Invalid Classic difficulty in the matrix summary.');
+    const controls = {difficulty, stopAtObjectives: summary.stopAtObjectives ?? false};
     if (version !== matrixVersion) return;
 
     matrixPair.replaceChildren();
@@ -415,7 +429,6 @@ matrixFolder.addEventListener('change', async () => {
     for (const entry of summary.pairs) {
       if (typeof entry?.map !== 'string' || !Number.isSafeInteger(entry.seed)) continue;
       const map = entry.map.replace(/\.oramap$/, '');
-      const stopAtObjectives = summary.stopAtObjectives ?? false;
       const hasLogs = attempt => attempt?.status === 'incomplete' && Array.isArray(attempt.runs);
       const source = hasLogs(entry.sourceAttempt);
       const first = hasLogs(entry.firstAttempt);
@@ -426,24 +439,25 @@ matrixFolder.addEventListener('change', async () => {
       const earlier = Array.isArray(entry.earlierAttempts) ? entry.earlierAttempts : [];
       for (const [index, archived] of earlier.entries()) {
         if (hasLogs(archived))
-          addMatrixPair({...archived, seed: entry.seed}, map, 'Earlier attempt ' + (index + 1), files, stopAtObjectives);
+          addMatrixPair({...archived, seed: entry.seed}, map, 'Earlier attempt ' + (index + 1), files, controls);
       }
       if (source)
-        addMatrixPair({...entry.sourceAttempt, seed: entry.seed}, map, 'Source attempt', files, stopAtObjectives);
+        addMatrixPair({...entry.sourceAttempt, seed: entry.seed}, map, 'Source attempt', files, controls);
       if (first && (!retryFailed || archivedFallback)) {
         addMatrixPair({...entry.firstAttempt, seed: entry.seed, retryError: entry.retryError},
-          map, 'First attempt', files, stopAtObjectives);
+          map, 'First attempt', files, controls);
       }
       if (!archivedFallback || entry.status !== 'incomplete') {
         const attempt = retryFailed && entry.status === 'incomplete' ? 'First attempt'
           : source || first || earlier.length ? 'Retry' : '';
-        addMatrixPair(entry, map, attempt, files, stopAtObjectives);
+        addMatrixPair(entry, map, attempt, files, controls);
       }
     }
     matrixPair.value = '';
     matrixPicker.hidden = !matrixPairs.length;
     matrixOverview.hidden = !matrixRows.children.length;
     matrixContext.textContent = [
+      classicDifficultyLabels.get(difficulty),
       summary.stopAtObjectives === true ? 'Stop at objectives' : '',
       typeof summary.opponent === 'string' ? 'Opponent ' + summary.opponent : '',
       Number.isSafeInteger(summary.maxTicks) && summary.maxTicks > 0 ? 'Tick limit ' + summary.maxTicks.toLocaleString() : '',
@@ -502,7 +516,7 @@ matrixPair.addEventListener('change', async () => {
   }
   const pair = matrixPairs[Number(matrixPair.value)];
   if (!pair) return;
-  const {entry, files, stopAtObjectives, attempt} = pair;
+  const {entry, files, controls, attempt} = pair;
   const versions = loadVersions.map((_, index) => ++loadVersions[index]);
   const version = matrixVersion;
   const isCurrent = () => version === matrixVersion && versions.every((value, index) => value === loadVersions[index]);
@@ -514,8 +528,10 @@ matrixPair.addEventListener('change', async () => {
     if (loaded.some((run, index) => run.setup.seed !== entry.seed ||
         run.setup.mapUid !== entry.runs[index].mapUid || run.setup.botTickInterval !== entry.runs[index].interval))
       throw new Error('The logs do not match the matrix seed, map, or bot intervals.');
-    if (loaded.some(run => (run.setup.stopAtObjectives ?? false) !== stopAtObjectives))
+    if (loaded.some(run => (run.setup.stopAtObjectives ?? false) !== controls.stopAtObjectives))
       throw new Error('The objective-stopping setting differs from the matrix summary.');
+    if (loaded.some(run => run.setup.difficulty !== controls.difficulty))
+      throw new Error('The Classic difficulty differs from the matrix summary.');
     checkMatrixTiming(entry, loaded);
     if (entry.status === 'completed' && loaded.some(run => !run.observation.exact))
       throw new Error('A completed pair needs exact observation endpoints.');
