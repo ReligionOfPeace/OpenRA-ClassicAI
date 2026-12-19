@@ -37,6 +37,8 @@ class Element {
 
 function viewer(crypto = webcrypto) {
   const nodes = new Map();
+  const frames = new Map();
+  let nextFrame = 0;
   function byId(id) {
     if (!nodes.has(id)) nodes.set(id, new Element());
     return nodes.get(id);
@@ -49,13 +51,28 @@ function viewer(crypto = webcrypto) {
       querySelector: selector => byId(selector.slice(1)),
       createElement: () => new Element(),
     },
-    window: { devicePixelRatio: 1, addEventListener() {} },
+    window: {
+      devicePixelRatio: 1,
+      addEventListener() {},
+      requestAnimationFrame(callback) {
+        const id = nextFrame++;
+        frames.set(id, callback);
+        return id;
+      },
+      cancelAnimationFrame(id) { frames.delete(id); },
+    },
   });
   const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   for (const [, script] of html.matchAll(/<script src="([^"]+)"/g))
     vm.runInContext(fs.readFileSync(path.join(__dirname, script), 'utf8'), context, { filename: script });
   return {
     byId,
+    flushFrames() {
+      const callbacks = [...frames.values()];
+      frames.clear();
+      callbacks.forEach(callback => callback());
+      return callbacks.length;
+    },
     sample: () => JSON.parse(vm.runInContext('JSON.stringify(samples[0])', context)),
     async load(run, slot = 'a') {
       const input = byId('run-' + slot);
@@ -268,11 +285,22 @@ test('production comparison uses the exact shared endpoint and preserves the lon
   assert.doesNotMatch(ui.byId('production-comparison').contents, /Long-only production/);
 
   const cursor = ui.byId('economy-time');
-  cursor.value = '7.52';
-  cursor.listeners.get('input')();
+  for (const time of ['7.70', '7.53', '7.52']) {
+    cursor.value = time;
+    cursor.listeners.get('input')();
+  }
+  assert.equal(ui.flushFrames(), 1);
+  assert.equal(ui.byId('economy-position').value, '7.52');
   assert.equal(difference.hidden, true);
   assert.equal(filter.disabled, true);
   assert.match(ui.byId('production-comparison').contents, /Long-only production/);
+
+  cursor.value = '7.70';
+  cursor.listeners.get('input')();
+  ui.byId('economy-shared-jump').listeners.get('click')();
+  assert.equal(ui.flushFrames(), 0);
+  assert.equal(ui.byId('economy-position').value, '7.51');
+  assert.equal(difference.hidden, false);
 });
 
 test('production comparison labels historical coverage and hides the cutoff when either trace is absent', async () => {

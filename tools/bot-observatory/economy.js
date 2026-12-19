@@ -29,6 +29,7 @@ const economyViewer = (() => {
   let runs = [];
   let extent = 0;
   let sharedEnd = null;
+  let redrawFrame = null;
 
   const productionEnd = run => timeOf(run, run.observation?.observedThroughTick ?? run.economy.samples.at(-1).tick);
   const withinSharedWindow = time => sharedEnd !== null && time <= sharedEnd + 1e-7;
@@ -437,6 +438,10 @@ const economyViewer = (() => {
   }
 
   function redraw() {
+    if (redrawFrame !== null) {
+      window.cancelAnimationFrame(redrawFrame);
+      redrawFrame = null;
+    }
     const time = Number(cursor.value);
     position.value = time.toFixed(2);
     cursor.setAttribute('aria-valuetext', timeLabel(time));
@@ -519,7 +524,13 @@ const economyViewer = (() => {
       if (span > 0) selectTime((event.offsetX - 55) * extent / span);
     });
   }
-  cursor.addEventListener('input', redraw);
+  cursor.addEventListener('input', () => {
+    if (redrawFrame !== null) return;
+    redrawFrame = window.requestAnimationFrame(() => {
+      redrawFrame = null;
+      redraw();
+    });
+  });
   queueFilter.addEventListener('change', () => renderJobs(productionTime(Number(cursor.value))));
   different.addEventListener('change', () => renderJobs(productionTime(Number(cursor.value))));
   window.addEventListener('resize', () => {
