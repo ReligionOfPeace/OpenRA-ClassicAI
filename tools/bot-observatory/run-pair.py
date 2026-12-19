@@ -389,6 +389,13 @@ def read_matrix_log(viewer, record):
     return match
 
 
+def shared_production_ms(matches):
+    if any(match.get("economy") is None for match in matches):
+        return None
+    return min(match["observation"]["observedThroughTick"] * match["setup"]["timestepMs"]
+               for match in matches)
+
+
 def production_csv_rows(records, matches, status):
     observations = [match["observation"] for match in matches]
     for observation in observations:
@@ -398,7 +405,7 @@ def production_csv_rows(records, matches, status):
     end_ticks = [observation["observedThroughTick"] for observation in observations]
     steps = [match["setup"]["timestepMs"] for match in matches]
     ends = [tick * step for tick, step in zip(end_ticks, steps)]
-    shared_ms = min(ends) if all(match.get("economy") is not None for match in matches) else None
+    shared_ms = shared_production_ms(matches)
     provisional = status != "completed" or not all(observation["exact"] for observation in observations)
 
     for record, match, observation, end_tick, step, end_ms in zip(records, matches, observations, end_ticks, steps, ends):
@@ -483,6 +490,10 @@ def verify_matrix_pair(viewer, summary, pair, include_production=False):
     if (attacks != [record["firstAttackTick"] for record in records] or
             attack_ms != [record["firstAttackMs"] for record in records] or cutoff != pair["commonFollowUpMs"]):
         raise ValueError("First attack or shared cutoff differs from the recorded endpoint.")
+    if "commonProductionMs" in pair:
+        recorded = pair["commonProductionMs"]
+        if ((recorded is not None and type(recorded) is not int) or recorded != shared_production_ms(matches)):
+            raise ValueError("Shared production cutoff differs from the recorded endpoint.")
     rows = tuple(production_csv_rows(records, matches, expected_status)) if include_production else ()
     return VerifiedPair(attack_ms, cutoff, rows)
 
@@ -805,7 +816,8 @@ def export_matrix_pair(viewer, session, directory, intervals, matches, passed):
             "observation": match["observation"], "mapUid": match["setup"]["mapUid"],
             "log": relative, "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
         })
-    return {"status": "completed" if passed else "incomplete", "commonFollowUpMs": cutoff, "runs": records}
+    return {"status": "completed" if passed else "incomplete", "commonFollowUpMs": cutoff,
+            "commonProductionMs": shared_production_ms(matches), "runs": records}
 
 
 def copy_source_attempt(viewer, directory, source, pair, subdirectory="source-attempt"):
@@ -820,7 +832,10 @@ def copy_source_attempt(viewer, directory, source, pair, subdirectory="source-at
             (staging / name).write_bytes(data)
             archived.append({**record, "log": f"{directory}/{subdirectory}/{name}"})
         staging.replace(pair_directory / subdirectory)
-    return {"status": "incomplete", "commonFollowUpMs": pair["commonFollowUpMs"], "runs": archived}
+    result = {"status": "incomplete", "commonFollowUpMs": pair["commonFollowUpMs"], "runs": archived}
+    if "commonProductionMs" in pair:
+        result["commonProductionMs"] = pair["commonProductionMs"]
+    return result
 
 
 def run_matrix(args, launches=None, retry_of=None, source_attempts=None):

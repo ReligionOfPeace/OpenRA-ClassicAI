@@ -165,6 +165,7 @@ class MatrixTests(unittest.TestCase):
             self.assertIn("test failure", failed["error"])
             self.assertEqual(no_attack["status"], "completed")
             self.assertIsNone(no_attack["commonFollowUpMs"])
+            self.assertIsNone(no_attack["commonProductionMs"])
             self.assertIsNone(no_attack["runs"][1]["firstAttackMs"])
             self.assertEqual([entry["seed"] for entry in (first, second)], [42, 43])
             self.assertEqual(first["commonFollowUpMs"], 2000)
@@ -333,6 +334,8 @@ class MatrixVerificationTests(unittest.TestCase):
             }
             self.write_log(record, run)
 
+        first["commonProductionMs"] = 5800
+        self.pair["commonProductionMs"] = 6000
         code, output, errors = self.verify("--production-csv")
         self.assertEqual((code, errors), (0, ""))
         archived_a, archived_b, final_a, final_b = list(csv.DictReader(io.StringIO(output)))
@@ -343,6 +346,11 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertEqual((final_a["attempt"], final_b["attempt_status"]), ("Current", "completed"))
         self.assertEqual((final_a["shared_production_ms"], final_b["shared_provisional"]), ("6000", "False"))
         self.assertEqual((final_a["shared_completed"], final_b["shared_completed"]), ("1", "1"))
+
+        first["commonProductionMs"] = 6000
+        code, _, errors = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("First attempt: Shared production cutoff differs", errors)
 
     def test_production_csv_uses_blanks_for_unrecorded_production(self):
         record = self.pair["runs"][0]
@@ -561,7 +569,7 @@ class MatrixVerificationTests(unittest.TestCase):
         run["observation"].update(stopReason="wall_timeout", exact=False, observedThroughTick=290)
         record["observation"] = run["observation"]
         self.write_log(record, run)
-        self.pair.update(status="incomplete", commonFollowUpMs=1800)
+        self.pair.update(status="incomplete", commonFollowUpMs=1800, commonProductionMs=None)
         self.assertEqual(self.verify()[2], "")
         retry_input = runner["prepare_matrix_retry"]
         options = Namespace(retry_matrix=self.viewer, timeout=120, platform=None, checkpoint_ticks=None)
@@ -573,6 +581,7 @@ class MatrixVerificationTests(unittest.TestCase):
             output = Path(directory)
             archived = runner["copy_source_attempt"](output, "pair-001", self.viewer.resolve(), attempts[launches[0]][0])
             self.assertEqual(archived["commonFollowUpMs"], 1800)
+            self.assertIsNone(archived["commonProductionMs"])
             for previous, copied in zip(self.pair["runs"], archived["runs"]):
                 self.assertEqual((output / copied["log"]).read_bytes(), (self.viewer / previous["log"]).read_bytes())
             runner["verify_archived_attempts"](output.resolve(), self.summary, {"seed": 42, "sourceAttempt": archived})

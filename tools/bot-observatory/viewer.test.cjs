@@ -390,7 +390,7 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
     firstAttackTick: 1800,
     firstAttackMs: 72000,
   }));
-  const entry = {status: 'incomplete', map: 'warwind.oramap', seed: 42, commonFollowUpMs: 28000, runs};
+  const entry = {status: 'incomplete', map: 'warwind.oramap', seed: 42, commonFollowUpMs: 28000, commonProductionMs: 100000, runs};
   folder.files = [
     matrixFile('summary.json', {version: 1, pairs: [entry]}),
     matrixFile('a.json', a),
@@ -399,6 +399,7 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
   await folder.listeners.get('change')();
   assert.match(selector.contents, /Incomplete · 28\.00 s provisional cutoff/);
   assert.match(ui.byId('matrix-rows').contents, /4 ticks · Wall-clock timeout · checkpoint 2,500/);
+  assert.equal(ui.byId('matrix-rows').children[0].children.at(-1).contents, '100.00 s (provisional)');
   selector.value = '0';
   await selector.listeners.get('change')();
   assert.match(ui.byId('matrix-status').contents, /Incomplete pair.*Loaded a.json and b.json/);
@@ -408,6 +409,14 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
   jump.listeners.get('click')();
   assert.equal(ui.byId('combat-time').value, '28.00');
 
+  entry.commonProductionMs = 100020;
+  await folder.listeners.get('change')();
+  selector.value = '0';
+  await selector.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /shared production cutoff differs from the matrix summary/);
+  assert.equal(ui.byId('combat-time').value, '28.00');
+
+  entry.commonProductionMs = 100000;
   entry.status = 'completed';
   await folder.listeners.get('change')();
   selector.value = '0';
@@ -707,6 +716,7 @@ test('batch results expose partial and unavailable pairs without loading their l
   assert.match(rows.children[1].contents, /Failed\nMap unavailable/);
   assert.match(rows.children[2].contents, /Missing logs/);
   assert.match(rows.children[3].contents, /Pending/);
+  assert.equal(rows.children[0].children.at(-1).contents, '—');
   assert.match(ui.byId('status').contents, /Simulated example data/);
 
   folder.files = [matrixFile('summary.json', {version: 2})];

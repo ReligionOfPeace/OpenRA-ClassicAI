@@ -375,6 +375,12 @@ function renderBatchRow(entry, map, available, attempt) {
     ? cutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
     : entry.status === 'completed' || entry.status === 'incomplete' ? 'Unavailable' : '—';
   cell(row, 'td', cutoffText);
+  const productionMs = entry.commonProductionMs;
+  const productionCutoff = Number.isSafeInteger(productionMs) && productionMs >= 0
+    ? (productionMs / 1000).toFixed(productionMs % 10 ? 3 : 2) + ' s' : '';
+  cell(row, 'td', productionCutoff
+    ? productionCutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
+    : productionMs === null ? 'Unavailable' : '—');
 }
 
 function addMatrixPair(entry, map, attempt, files, controls) {
@@ -495,6 +501,13 @@ function checkMatrixTiming(entry, loaded) {
   const cutoff = followUps.includes(null) ? null : Math.min(...followUps);
   if (cutoff !== entry.commonFollowUpMs)
     throw new Error('The shared cutoff differs from the matrix summary.');
+  if (Object.hasOwn(entry, 'commonProductionMs')) {
+    const production = loaded.every(run => run.economy)
+      ? Math.min(...loaded.map(run => run.observation.observedThroughTick * run.setup.timestepMs))
+      : null;
+    if (production !== entry.commonProductionMs)
+      throw new Error('The shared production cutoff differs from the matrix summary.');
+  }
 }
 
 async function readMatrixRun(file, record) {

@@ -211,8 +211,12 @@ match logs. Its `summary.json` updates after every pair and records the build
 hashes, run endpoints, first attack times, shared cutoff, and log locations.
 In the browser viewer, choose the `viewer` subfolder and select a recorded pair
 to open both logs together. Expand **Batch results** to inspect first attack
-times, each run's endpoint, shared cutoffs, and the status of pairs that are
-still recording or could not be loaded. An incomplete pair with both logs
+times, each run's endpoint, shared combat and production cutoffs, and the
+status of pairs that are still recording or could not be loaded. Combat
+coverage is measured after each first attack order. Production coverage
+uses the shared match clock. Older manifests show a dash in the production
+column. Opening a pair derives production coverage from its logs and
+checks it against the manifest when the field is present. An incomplete pair with both logs
 can be opened from the same picker. Its combat comparison uses the recorded
 coverage and marks the shared cutoff as provisional. If either first attack
 is missing, the jump button stays disabled. The viewer checks SHA-256 log
