@@ -244,11 +244,15 @@ function observationSummary(run) {
   return stopReasons[observation.stopReason] + ' · ' + coverage + ' tick ' + tick + ' (' + time + ' s)';
 }
 
-function render() {
-  const differences = setupDifferences(runs[0].setup, runs[1].setup);
-  if (runs[0].observation?.tickLimit !== runs[1].observation?.tickLimit) {
+function runControlDifferences(a, b) {
+  const differences = setupDifferences(a.setup, b.setup);
+  if (a.observation?.tickLimit !== b.observation?.tickLimit)
     differences.push('configured simulation tick limit');
-  }
+  return differences;
+}
+
+function render() {
+  const differences = runControlDifferences(...runs);
   const source = usingExample.every(Boolean) ? 'Simulated example data.' :
     usingExample.some(Boolean) ? 'One example run and one imported run.' : 'Two imported runs.';
   let controls = ' Recorded control settings match.';
@@ -667,6 +671,9 @@ async function loadMatrixPair(preserveView = false) {
     const loaded = results.map(result => result.run);
     if (!isCurrent()) return;
     checkMatrixControls(entry, loaded, controls);
+    const differences = runControlDifferences(...loaded);
+    if (differences.length)
+      throw new Error('The pair uses different recorded controls: ' + differences.join(', ') + '.');
     checkMatrixTiming(entry, loaded);
     checkMatrixOutcome(entry, loaded, controls);
     for (const [index, run] of loaded.entries()) {

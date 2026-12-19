@@ -445,6 +445,11 @@ test('matrix imports verify the opponent, intervals, random stream, and tick lim
     assert.match(await open(overrides), error);
     assert.match(ui.byId('comparison').contents, /Matched controls B/);
   }
+
+  b.label = 'Mismatched lobby settings B';
+  b.setup.lobbyOptions = {gamespeed: 'normal'};
+  assert.match(await open(), /different recorded controls: lobby option gamespeed/);
+  assert.match(ui.byId('comparison').contents, /Matched controls B/);
 });
 
 test('an incomplete matrix pair opens both logs with a provisional cutoff', async () => {
