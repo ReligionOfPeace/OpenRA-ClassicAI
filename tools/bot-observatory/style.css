@@ -23,6 +23,11 @@ p { color: #b5c7be; }
   display: block; margin-top: .35rem; padding: .22rem .5rem; font-size: .83rem;
 }
 .matrix-open-pair[aria-current="true"] { background: #263d33; color: #b9ead0; }
+.matrix-cutoff {
+  padding: 0; background: transparent; color: #b9ead0; text-align: left;
+  font-variant-numeric: tabular-nums; text-decoration: underline;
+  text-underline-offset: .15em;
+}
 input, button { max-width: 100%; font: inherit; }
 button { background: #b9ead0; color: #102319; border: 0; border-radius: .35rem; padding: .55rem .8rem; cursor: pointer; }
 #error { color: #ffb8ac; }

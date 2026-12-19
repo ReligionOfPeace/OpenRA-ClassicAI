@@ -25,6 +25,7 @@ class Element {
   removeAttribute(name) { this.attributes.delete(name); }
   getBoundingClientRect() { return { width: 0, height: 0 }; }
   getContext() { return null; }
+  focus() { this.focused = true; }
   addEventListener(event, listener) { this.listeners.set(event, listener); }
   createTHead() { return this.insertRow(); }
   createTBody() { return this.insertRow(); }
@@ -471,14 +472,18 @@ test('an incomplete matrix pair opens both logs with a provisional cutoff', asyn
   assert.match(selector.contents, /Incomplete · 28\.00 s provisional cutoff/);
   assert.match(ui.byId('matrix-rows').contents, /4 ticks · Wall-clock timeout · checkpoint 2,500/);
   assert.equal(ui.byId('matrix-rows').children[0].children.at(-1).contents, '100.00 s (provisional)');
-  selector.value = '0';
-  await selector.listeners.get('change')();
+  const cells = ui.byId('matrix-rows').children[0].children;
+  await cells.at(-2).children[0].listeners.get('click')();
   assert.match(ui.byId('matrix-status').contents, /Incomplete pair.*Loaded a.json and b.json/);
   const jump = ui.byId('combat-shared-window');
   assert.equal(jump.contents, 'Jump to provisional cutoff');
   assert.match(ui.byId('combat-shared-note').contents, /Provisional shared cutoff: 28\.00 s/);
-  jump.listeners.get('click')();
   assert.equal(ui.byId('combat-time').value, '28.00');
+  assert.equal(ui.byId('combat-title').focused, true);
+
+  await cells.at(-1).children[0].listeners.get('click')();
+  assert.equal(ui.byId('economy-position').value, '100.00');
+  assert.equal(ui.byId('economy-title').focused, true);
 
   entry.commonProductionMs = 100020;
   await folder.listeners.get('change')();
@@ -719,15 +724,14 @@ test('matrix import leaves the previous comparison intact when one log is invali
   assert.match(ui.byId('matrix-status').contents, /previous comparison is still shown/);
 });
 
-test('a manual import takes precedence over a pending matrix selection', async () => {
+test('a manual import takes precedence over a pending batch cutoff jump', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
-  const selector = ui.byId('matrix-pair');
   const sample = ui.sample();
   let finish;
   folder.files = [
     matrixFile('summary.json', {version: 1, pairs: [
-      {status: 'completed', map: 'blitz.oramap', seed: 42, runs: [
+      {status: 'completed', map: 'blitz.oramap', seed: 42, commonFollowUpMs: 28000, runs: [
         {log: 'a.json', interval: 2}, {log: 'b.json', interval: 4},
       ]},
     ]}),
@@ -738,13 +742,14 @@ test('a manual import takes precedence over a pending matrix selection', async (
     },
   ];
   await folder.listeners.get('change')();
-  selector.value = '0';
-  const pending = selector.listeners.get('change')();
+  const action = ui.byId('matrix-rows').children[0].children.at(-2).children[0];
+  const pending = action.listeners.get('click')();
   await ui.load({...sample, label: 'Manual Run A'});
   finish(JSON.stringify({...sample, setup: {...sample.setup, botTickInterval: 4}, label: 'Pending matrix B'}));
   await pending;
   assert.match(ui.byId('comparison').contents, /Manual Run A/);
   assert.doesNotMatch(ui.byId('comparison').contents, /Pending matrix/);
+  assert.equal(ui.byId('combat-title').focused, undefined);
 });
 
 

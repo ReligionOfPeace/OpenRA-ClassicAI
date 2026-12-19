@@ -504,9 +504,12 @@ const economyViewer = (() => {
     redraw();
   }
 
-  sharedJump.addEventListener('click', () => {
-    if (sharedEnd !== null) selectTime(roundUpToCursor(sharedEnd));
-  });
+  function jumpToSharedCutoff() {
+    if (sharedEnd === null) return false;
+    selectTime(roundUpToCursor(sharedEnd));
+    return true;
+  }
+  sharedJump.addEventListener('click', jumpToSharedCutoff);
   jump.addEventListener('click', () => {
     selectTime(Number(jump.dataset.time));
     cursor.focus();
@@ -540,5 +543,5 @@ const economyViewer = (() => {
     }
   });
 
-  return { example, show, validate, selectTime, seekEvent: time => selectTime(roundUpToCursor(time)) };
+  return { example, show, validate, selectTime, jumpToSharedCutoff, seekEvent: time => selectTime(roundUpToCursor(time)) };
 })();

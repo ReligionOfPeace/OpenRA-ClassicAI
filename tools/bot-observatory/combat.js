@@ -405,13 +405,15 @@ const combatViewer = (() => {
   clock.addEventListener('change', () => rebuild(true));
   openingOnly.addEventListener('change', () => rebuild());
   filter.addEventListener('change', () => rebuild());
-  sharedWindow.addEventListener('click', () => {
-    if (sharedCutoff === null) return;
+  function jumpToSharedCutoff() {
+    if (sharedCutoff === null) return false;
     // The slider displays hundredths, but combat events use the recorded boundary.
     slider.value = sharedCutoff.toFixed(2);
     atSharedCutoff = true;
     draw();
-  });
+    return true;
+  }
+  sharedWindow.addEventListener('click', jumpToSharedCutoff);
   slider.addEventListener('input', () => {
     atSharedCutoff = false;
     draw();
@@ -439,5 +441,5 @@ const combatViewer = (() => {
     if (bounds.width) seek((event.clientX - bounds.left) / bounds.width * extent);
   });
 
-  return { example, latestTick, validate, show, renderMatch };
+  return { example, latestTick, validate, show, renderMatch, jumpToSharedCutoff };
 })();

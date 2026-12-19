@@ -382,40 +382,65 @@ function renderBatchRow(entry, map, available, attempt) {
   const cutoffText = cutoff
     ? cutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
     : entry.status === 'completed' || entry.status === 'incomplete' ? 'Unavailable' : '—';
-  cell(row, 'td', cutoffText);
+  const combatCell = cell(row, 'td', cutoffText);
   const productionMs = entry.commonProductionMs;
   const productionCutoff = Number.isSafeInteger(productionMs) && productionMs >= 0
     ? (productionMs / 1000).toFixed(productionMs % 10 ? 3 : 2) + ' s' : '';
-  cell(row, 'td', productionCutoff
+  const productionCell = cell(row, 'td', productionCutoff
     ? productionCutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
     : productionMs === null ? 'Unavailable' : '—');
-  return statusCell;
+  return {statusCell, combatCell, productionCell,
+    hasCombatCutoff: Boolean(cutoff), hasProductionCutoff: Boolean(productionCutoff)};
 }
 
 function addMatrixPair(entry, map, attempt, files, controls) {
   const pairFiles = Array.isArray(entry.runs) ? entry.runs.map(run => files.get(run?.log)) : [];
   const available = pairFiles.length === 2 && pairFiles.every(Boolean);
-  const statusCell = renderBatchRow(entry, map, available, attempt);
+  const row = renderBatchRow(entry, map, available, attempt);
 
   const incomplete = entry.status === 'incomplete';
   if ((!incomplete && entry.status !== 'completed') || !available) return;
   const cutoff = matrixTime(entry.commonFollowUpMs);
   const coverage = cutoff ? cutoff + (incomplete ? ' provisional cutoff' : ' shared cutoff') : 'No shared cutoff';
-  const label = [map + ' · seed ' + entry.seed, attempt, incomplete ? 'Incomplete' : '', coverage]
-    .filter(Boolean).join(' · ');
+  const attemptLabel = [map + ' · seed ' + entry.seed, attempt].filter(Boolean).join(' · ');
+  const label = [attemptLabel, incomplete ? 'Incomplete' : '', coverage].filter(Boolean).join(' · ');
   const value = String(matrixPairs.length);
   cell(matrixPair, 'option', label).value = value;
-  const button = cell(statusCell, 'button', 'Open pair');
+  const button = cell(row.statusCell, 'button', 'Open pair');
   button.type = 'button';
   button.className = 'matrix-open-pair';
   button.setAttribute('aria-label', 'Open pair · ' + label);
   const pair = {entry, files: pairFiles, controls, attempt, button, value};
   matrixPairs.push(pair);
-  button.addEventListener('click', () => {
+  function open() {
     if (matrixPairs[Number(value)] !== pair) return;
+    if (activeMatrixPair === pair && matrixPair.value === value) {
+      matrixStatus.textContent = pair.statusMessage;
+      return true;
+    }
     matrixPair.value = value;
     return loadMatrixPair();
-  });
+  }
+  button.addEventListener('click', open);
+
+  function addCutoffAction(parent, kind, jump, headingId) {
+    const caption = parent.textContent;
+    parent.textContent = '';
+    const cutoffButton = cell(parent, 'button', caption);
+    cutoffButton.type = 'button';
+    cutoffButton.className = 'matrix-cutoff';
+    cutoffButton.setAttribute('aria-label', 'Open ' + kind + ' cutoff · ' + attemptLabel + ' · ' + caption);
+    cutoffButton.addEventListener('click', async () => {
+      if (!await open() || activeMatrixPair !== pair || matrixPair.value !== value || !jump()) return;
+      const heading = document.querySelector('#' + headingId);
+      heading.tabIndex = -1;
+      heading.focus();
+    });
+  }
+  if (row.hasCombatCutoff)
+    addCutoffAction(row.combatCell, 'combat', combatViewer.jumpToSharedCutoff, 'combat-title');
+  if (row.hasProductionCutoff)
+    addCutoffAction(row.productionCell, 'production', economyViewer.jumpToSharedCutoff, 'economy-title');
 }
 
 matrixFolder.addEventListener('click', () => {
@@ -615,12 +640,14 @@ async function loadMatrixPair() {
     setActiveMatrixPair(pair);
     incompletePair = entry.status === 'incomplete';
     const retryStatus = typeof entry.retryError === 'string' ? 'Retry failed. Showing the first attempt. ' : '';
-    matrixStatus.textContent = (attempt ? attempt + '. ' : '') + (incompletePair ? 'Incomplete pair. ' : '') + retryStatus +
+    pair.statusMessage = (attempt ? attempt + '. ' : '') + (incompletePair ? 'Incomplete pair. ' : '') + retryStatus +
       'Loaded ' + files.map(file => file.name).join(' and ') + '.' +
       (results.every(result => result.checksumVerified) ? ' Log checksums verified.' :
         entry.runs.some(record => record.sha256) && !globalThis.crypto?.subtle
           ? ' Checksum verification unavailable in this browser.' : '');
+    matrixStatus.textContent = pair.statusMessage;
     render();
+    return true;
   } catch (failure) {
     if (isCurrent()) {
       matrixPair.value = activeMatrixPair?.value ?? '';
