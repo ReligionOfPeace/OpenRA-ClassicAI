@@ -580,10 +580,10 @@ matrixFolder.addEventListener('change', async () => {
       : 'This folder has no recorded pairs with both logs.';
 
     if (restore?.identity) {
+      pendingMatrixRestore = restore;
       const identities = matrixPairs.map(matrixPairIdentity);
       const matches = matrixPairs.filter((_, index) => identities[index] === restore.identity);
       if (matches.length === 1) {
-        pendingMatrixRestore = restore;
         matrixPair.value = matches[0].value;
         if (await loadMatrixPair(true) && activeMatrixPair === matches[0]) {
           matrixCutoffOrigin = restore.origin;
@@ -591,6 +591,8 @@ matrixFolder.addEventListener('change', async () => {
           if (added && matrixStatus.textContent === matches[0].statusMessage)
             matrixStatus.textContent += ' ' + added + ' new recorded ' + (added === 1 ? 'pair' : 'pairs') + ' available.';
         }
+      } else {
+        matrixStatus.textContent += ' The previous comparison is still shown.';
       }
     }
   } catch (failure) {

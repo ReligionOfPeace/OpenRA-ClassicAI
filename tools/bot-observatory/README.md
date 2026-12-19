@@ -235,9 +235,11 @@ same folder to read a newer manifest. If the folder has no valid manifest,
 the current batch stays available. When the new manifest contains the
 selected attempt with the same verified log hashes, both clocks keep their
 positions and the viewer announces newly available pairs that have log
-checksums. **Back to Batch results** still returns to the cutoff that opened the comparison when that control is
-available. If rereading the logs fails, the comparison stays visible with a
-verification error. Reopen the repaired folder to restore the selection.
+checksums. **Back to Batch results** returns to the cutoff that opened the
+comparison when that control is available. If the attempt is missing from the
+new folder or its logs fail verification, the previous comparison stays
+visible. Reopen a folder with that attempt and both valid logs to restore the
+selection.
 
 When a first attack was unobserved, the picker lists the shared
 production cutoff if both logs cover production. A failed pair leaves its

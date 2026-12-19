@@ -659,6 +659,22 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   assert.equal(restoredCutoff.focused, true);
 
   const currentFiles = folder.files;
+  folder.files = currentFiles.filter(file => !file.webkitRelativePath.endsWith('/archive/b.json'));
+  await folder.listeners.get('change')();
+  assert.equal(selector.value, '');
+  assert.match(ui.byId('matrix-status').contents, /previous comparison is still shown/);
+  assert.equal(combat.value, '5.00');
+  assert.equal(ui.byId('economy-position').value, '42.00');
+  folder.files = currentFiles;
+  await folder.listeners.get('change')();
+  assert.equal(selector.value, '0');
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.equal(combat.value, '5.00');
+  assert.equal(ui.byId('economy-position').value, '42.00');
+  const returnedCutoff = rows.children[0].children.at(-2).children[0];
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  assert.equal(returnedCutoff.focused, true);
+
   const currentRow = ui.byId('matrix-rows').children[0];
   folder.files = [];
   await folder.listeners.get('change')();
