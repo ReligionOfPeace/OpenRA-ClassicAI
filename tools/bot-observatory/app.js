@@ -490,6 +490,13 @@ function matrixPairIdentity({entry, map}) {
     ? JSON.stringify([map, entry.seed, entry.status, ...hashes]) : null;
 }
 
+function announceNewMatrixPairs(pair, identities, previous) {
+  if (activeMatrixPair !== pair || !pair.checksumsVerified || matrixStatus.textContent !== pair.statusMessage) return;
+  const added = new Set(identities.filter(identity => identity && !previous.has(identity))).size;
+  if (added)
+    matrixStatus.textContent += ' ' + added + ' new recorded ' + (added === 1 ? 'pair' : 'pairs') + ' available.';
+}
+
 matrixFolder.addEventListener('click', () => {
   // Let the same directory be selected again after its manifest updates.
   matrixFolder.value = '';
@@ -545,9 +552,11 @@ matrixFolder.addEventListener('change', async () => {
 
     const opening = pendingMatrixOpen;
     const openingIdentity = opening && matrixPairIdentity(opening.pair);
-    const restore = activeMatrixPair?.checksumsVerified && (opening || matrixPair.value === activeMatrixPair.value)
+    const verified = activeMatrixPair?.checksumsVerified;
+    const previous = (openingIdentity || verified) && new Set(matrixPairs.map(matrixPairIdentity));
+    const restore = verified && (opening || matrixPair.value === activeMatrixPair.value)
       ? {identity: matrixPairIdentity(activeMatrixPair), origin: matrixCutoffOrigin,
-        available: new Set(matrixPairs.map(matrixPairIdentity))} : pendingMatrixRestore;
+        available: previous} : pendingMatrixRestore;
     ++matrixVersion;
     pendingMatrixOpen = null;
     setActiveMatrixPair(null);
@@ -603,6 +612,7 @@ matrixFolder.addEventListener('change', async () => {
       const matches = matrixPairs.filter((_, index) => identities[index] === openingIdentity);
       if (matches.length === 1) {
         await openMatrixPair(matches[0], opening.kind);
+        announceNewMatrixPairs(matches[0], identities, previous);
         return;
       }
     }
@@ -613,9 +623,7 @@ matrixFolder.addEventListener('change', async () => {
         matrixPair.value = matches[0].value;
         if (await loadMatrixPair(true) && activeMatrixPair === matches[0]) {
           matrixCutoffOrigin = restore.origin;
-          const added = new Set(identities.filter(identity => identity && !restore.available.has(identity))).size;
-          if (added && matrixStatus.textContent === matches[0].statusMessage)
-            matrixStatus.textContent += ' ' + added + ' new recorded ' + (added === 1 ? 'pair' : 'pairs') + ' available.';
+          announceNewMatrixPairs(matches[0], identities, restore.available);
         }
       } else {
         matrixStatus.textContent += ' The previous comparison is still shown.';

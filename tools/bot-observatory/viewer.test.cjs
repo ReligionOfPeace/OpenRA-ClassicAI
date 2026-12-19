@@ -1005,10 +1005,17 @@ test('refreshing a batch follows a cutoff selected while its logs are loading', 
   const opening = oldCutoff.listeners.get('click')();
   assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
 
-  folder.files = [manifest, first, second];
+  const siblingRuns = [a, b].map(run => ({...run, setup: {...run.setup, seed: 43}}));
+  const sibling = {...pair, seed: 43, runs: siblingRuns.map((run, index) => ({
+    ...records[index], log: 'sibling-' + records[index].log,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  }))};
+  const refreshed = matrixFile('summary.json', {version: 1, pairs: [pair, sibling]});
+  folder.files = [refreshed, first, second,
+    ...sibling.runs.map((record, index) => matrixFile(record.log, siblingRuns[index]))];
   await folder.listeners.get('change')();
   assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
-  assert.match(ui.byId('matrix-status').contents, /Log checksums verified/);
+  assert.match(ui.byId('matrix-status').contents, /Log checksums verified.*1 new recorded pair available/);
   assert.equal(ui.byId('combat-position').value, '28.00');
   assert.equal(ui.byId('combat-title').focused, true);
   ui.byId('combat-matrix-return').listeners.get('click')();
