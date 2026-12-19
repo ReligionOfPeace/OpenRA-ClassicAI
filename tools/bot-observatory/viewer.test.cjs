@@ -1062,6 +1062,43 @@ test('refreshing a batch follows a cutoff selected while its logs are loading', 
   assert.equal(recovered.focused, true);
 });
 
+test('refresh requires checksum support to follow a pending cutoff', async () => {
+  const ui = viewer(null);
+  const folder = ui.byId('matrix-folder');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const records = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval, observation: run.observation,
+    firstAttackTick: 1800, firstAttackMs: 72000,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  }));
+  const pair = {status: 'completed', map: 'blitz.oramap', seed: 42,
+    commonFollowUpMs: 28000, runs: records};
+  const manifest = matrixFile('summary.json', {version: 1, pairs: [pair]});
+  const first = matrixFile('a.json', a);
+  const replaced = matrixFile('b.json', {...b, label: 'Replacement Run B'});
+  let finishRead;
+  const delayed = {...matrixFile('b.json', b), text: () => new Promise(resolve => { finishRead = resolve; })};
+  folder.files = [manifest, first, delayed];
+  await folder.listeners.get('change')();
+  const rows = ui.byId('matrix-rows');
+  const opening = rows.children[0].children.at(-2).children[0].listeners.get('click')();
+
+  folder.files = [manifest, first, replaced];
+  await folder.listeners.get('change')();
+  finishRead(JSON.stringify(b));
+  await opening;
+  assert.equal(ui.byId('matrix-pair').value, '');
+  assert.equal(ui.byId('combat-title').focused, undefined);
+  assert.doesNotMatch(ui.byId('comparison').contents, /Replacement Run B/);
+
+  await rows.children[0].children.at(-2).children[0].listeners.get('click')();
+  assert.match(ui.byId('matrix-status').contents, /Checksum verification unavailable/);
+  assert.match(ui.byId('comparison').contents, /Replacement Run B/);
+});
+
 test('clearing the pair selection cancels a pending matrix import', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');

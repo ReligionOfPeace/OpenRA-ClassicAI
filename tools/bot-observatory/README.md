@@ -239,11 +239,11 @@ checksums. **Back to Batch results** returns to the cutoff that opened the
 comparison when that control is available. If the attempt is missing from the
 new folder or its logs fail verification, the previous comparison stays
 visible and **Back to Batch results** focuses the table summary. Reopen a
-folder with that attempt and both valid logs to restore the selection. If a refresh arrives while a chosen pair is loading, the viewer
-continues that selection with the matching logs from the refreshed folder.
-A selected cutoff opens after those logs pass verification.
-Keyboard focus on a batch control follows that control when it is rebuilt.
-If the control is unavailable, focus returns to the batch summary.
+folder with that attempt and both valid logs to restore the selection. If a refresh arrives while a chosen pair is loading, a browser
+with checksum support continues the selection using matching logs from the
+refreshed folder. A selected cutoff opens after those logs pass verification.
+Keyboard focus follows the same batch control when the recording can be
+matched by its log checksums. Otherwise it returns to the batch summary.
 
 When a first attack was unobserved, the picker and the offline verifier
 list the shared production cutoff if both logs cover production. A failed pair leaves its

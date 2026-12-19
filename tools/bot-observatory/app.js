@@ -561,7 +561,7 @@ matrixFolder.addEventListener('change', async () => {
     const focusedPair = matrixPairs[Number(focus?.matrixPair)];
     const focusIdentity = focusedPair && matrixPairIdentity(focusedPair);
     const opening = pendingMatrixOpen;
-    const openingIdentity = opening && matrixPairIdentity(opening.pair);
+    const openingIdentity = opening && globalThis.crypto?.subtle ? matrixPairIdentity(opening.pair) : null;
     const verified = activeMatrixPair?.checksumsVerified;
     const previous = (openingIdentity || verified) && new Set(matrixPairs.map(matrixPairIdentity));
     const restore = verified && (opening || matrixPair.value === activeMatrixPair.value)
