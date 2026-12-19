@@ -914,6 +914,40 @@ test('matrix import leaves the previous comparison intact when one log is invali
   assert.match(ui.byId('matrix-status').contents, /previous comparison is still shown/);
 });
 
+test('a later folder warning survives an in-flight cutoff load', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const records = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval,
+    observation: run.observation,
+    firstAttackTick: 1800, firstAttackMs: 72000,
+  }));
+  const pair = {status: 'completed', map: 'blitz.oramap', seed: 42,
+    commonFollowUpMs: 28000, runs: records};
+  const second = matrixFile('b.json', b);
+  let finishRead;
+  folder.files = [
+    matrixFile('summary.json', {version: 1, pairs: [pair]}),
+    matrixFile('a.json', a),
+    {...second, text: () => new Promise(resolve => { finishRead = resolve; })},
+  ];
+  await folder.listeners.get('change')();
+  const button = ui.byId('matrix-rows').children[0].children.at(-2).children[0];
+  const opening = button.listeners.get('click')();
+  folder.files = [matrixFile('wrong-folder.json', {})];
+  await folder.listeners.get('change')();
+  finishRead(await second.text());
+  await opening;
+  assert.equal(ui.byId('matrix-pair').value, '0');
+  assert.equal(ui.byId('combat-position').value, '28.00');
+  assert.equal(ui.byId('combat-title').focused, true);
+  assert.match(ui.byId('matrix-status').contents, /contains summary.json.*previous batch/);
+});
+
 test('a manual import takes precedence over a pending batch cutoff jump', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
