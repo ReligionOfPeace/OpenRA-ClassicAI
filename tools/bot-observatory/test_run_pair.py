@@ -146,15 +146,20 @@ class MatrixTests(unittest.TestCase):
                 first = match(100, 300)
                 second = match(None if pair.map == "blitz.oramap" else 200, 300)
                 for interval, run in zip(args.intervals, (first, second)):
+                    if pair.map == "blitz.oramap":
+                        run["economy"] = {"samples": [], "jobs": []}
                     run["setup"]["mapUid"] = "a" * 40
                     folder = session / f"interval-{interval}"
                     folder.mkdir()
                     (folder / "match-test.json").write_text(json.dumps(run), encoding="utf-8")
                 return True, (first, second)
 
+            output = io.StringIO()
             with patch.dict(runner_matrix.__globals__, {"run_session": run_case}), \
-                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    redirect_stdout(output), redirect_stderr(io.StringIO()):
                 self.assertEqual(runner_matrix(args), 1)
+            self.assertIn("3/4 pairs completed, 2 with a shared combat cutoff and "
+                          "1 with a shared production cutoff.", output.getvalue())
 
             manifest, = root.glob("matrix-*/viewer/summary.json")
             summary = json.loads(manifest.read_text(encoding="utf-8"))
@@ -165,7 +170,7 @@ class MatrixTests(unittest.TestCase):
             self.assertIn("test failure", failed["error"])
             self.assertEqual(no_attack["status"], "completed")
             self.assertIsNone(no_attack["commonFollowUpMs"])
-            self.assertIsNone(no_attack["commonProductionMs"])
+            self.assertEqual(no_attack["commonProductionMs"], 6000)
             self.assertIsNone(no_attack["runs"][1]["firstAttackMs"])
             self.assertEqual([entry["seed"] for entry in (first, second)], [42, 43])
             self.assertEqual(first["commonFollowUpMs"], 2000)

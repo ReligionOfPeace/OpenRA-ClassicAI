@@ -983,12 +983,12 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
             entry["error"] = str(error)
             print(f"{entry['map']} seed {seed}: {error}", file=sys.stderr, flush=True)
         write_matrix_summary(viewer, summary)
-    completed = sum(entry["status"] == "completed" for entry in summary["pairs"])
-    comparable = sum(
-        entry["status"] == "completed" and entry["commonFollowUpMs"] is not None for entry in summary["pairs"]
-    )
-    print(f"{completed}/{len(launches)} pairs completed, {comparable} with a shared cutoff. "
-          f"See {viewer / 'summary.json'}.")
+    completed_pairs = [entry for entry in summary["pairs"] if entry["status"] == "completed"]
+    combat_cutoffs = sum(entry["commonFollowUpMs"] is not None for entry in completed_pairs)
+    production_cutoffs = sum(entry["commonProductionMs"] is not None for entry in completed_pairs)
+    completed = len(completed_pairs)
+    print(f"{completed}/{len(launches)} pairs completed, {combat_cutoffs} with a shared combat cutoff "
+          f"and {production_cutoffs} with a shared production cutoff. See {viewer / 'summary.json'}.")
     return 0 if completed == len(launches) else 1
 
 
