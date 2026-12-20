@@ -421,7 +421,7 @@ function renderBatchRow(entry, map, available, attempt) {
   const productionCell = cell(row, 'td', productionCutoff
     ? productionCutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
     : productionMs === null ? 'Unavailable' : '—');
-  return {statusCell, combatCell, productionCell,
+  return {mapCell, statusCell, combatCell, productionCell,
     hasCombatCutoff: Boolean(cutoff), hasProductionCutoff: Boolean(productionCutoff)};
 }
 
@@ -446,7 +446,7 @@ function addMatrixPair(entry, map, attempt, files, controls) {
   button.className = 'matrix-open-pair';
   button.dataset.matrixPair = value;
   button.setAttribute('aria-label', 'Open pair · ' + label);
-  const pair = {entry, files: pairFiles, controls, map, attempt, button, value, cutoffs: {}};
+  const pair = {entry, files: pairFiles, controls, map, attempt, button, value, mapCell: row.mapCell, cutoffs: {}};
   matrixPairs.push(pair);
   button.addEventListener('click', () => openMatrixPair(pair));
 
@@ -524,7 +524,15 @@ function updateMatrixNotice(batchId, controls, pairKeys, identities) {
   for (const identity of recorded) seen.add(identity);
   previousMatrixCatalog = {...current, seen, notice};
 
-  matrixUpdatePair = matrixPairs[identities.findIndex(identity => notice.has(identity))] ?? null;
+  matrixUpdatePair = null;
+  const unmarked = new Set(notice);
+  for (const [index, pair] of matrixPairs.entries()) {
+    // An archived alias can share the same recording. Mark the first row for that identity.
+    if (!unmarked.delete(identities[index])) continue;
+    cell(pair.mapCell, 'small', 'New recording').className = 'matrix-new-recording';
+    pair.button.setAttribute('aria-description', 'New recording');
+    matrixUpdatePair ??= pair;
+  }
   matrixShowUpdates.hidden = !matrixUpdatePair;
   if (added.length || notice.size !== previous?.notice.size) {
     const count = notice.size;

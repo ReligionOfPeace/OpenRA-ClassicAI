@@ -626,7 +626,11 @@ test('related batches announce newly recorded pairs without a selection', async 
     await folder.listeners.get('change')();
   }
 
+  const newRows = () => ui.byId('matrix-rows').children.filter(row =>
+    row.children[0].contents.includes('New recording'));
+
   await refresh(pending);
+  assert.equal(newRows().length, 0);
   assert.equal(updates.contents, '');
   assert.equal(showUpdates.hidden, true);
   await refresh(recorded, logs);
@@ -636,7 +640,9 @@ test('related batches announce newly recorded pairs without a selection', async 
   assert.equal(ui.byId('matrix-status').contents, '1 recorded pair available.');
   await refresh(recorded, logs);
   assert.equal(updates.contents, '1 new recorded pair available.');
-  const newPairOpen = ui.byId('matrix-rows').children[0].children[2].children.at(-1);
+  assert.equal(newRows().length, 1);
+  const newPairOpen = newRows()[0].children[2].children.at(-1);
+  assert.equal(newPairOpen.getAttribute('aria-description'), 'New recording');
   ui.byId('matrix-overview').open = false;
   showUpdates.listeners.get('click')();
   assert.equal(ui.byId('matrix-overview').open, true);
@@ -648,7 +654,9 @@ test('related batches announce newly recorded pairs without a selection', async 
   assert.match(ui.byId('matrix-status').contents, /previous batch is still available/);
   assert.equal(updates.contents, '1 new recorded pair available.');
 
+  assert.equal(newRows().length, 1);
   await refresh({...recorded, map: 'warwind.oramap'}, logs);
+  assert.equal(newRows().length, 0);
   assert.equal(updates.contents, '');
   assert.equal(showUpdates.hidden, true);
   await refresh(pending);
@@ -677,16 +685,29 @@ test('related batches announce newly recorded pairs without a selection', async 
   await refresh([pending, sibling], [], secondBatch);
   await refresh([recorded, siblingPair], [...logs, ...siblingFiles], secondBatch);
   assert.equal(updates.contents, '2 new recorded pairs available.');
+  assert.deepEqual(newRows().map(row => row.children[1].textContent), [42, 43]);
   assert.equal(showUpdates.contents, 'Go to first new pair');
   await refresh([pending, siblingPair], siblingFiles, secondBatch);
   assert.equal(updates.contents, '1 new recorded pair available.');
   assert.equal(showUpdates.contents, 'Go to new pair');
-  const siblingOpen = ui.byId('matrix-rows').children[1].children[2].children.at(-1);
+  assert.deepEqual(newRows().map(row => row.children[1].textContent), [43]);
+  const siblingOpen = newRows()[0].children[2].children.at(-1);
   showUpdates.listeners.get('click')();
   assert.equal(siblingOpen.focused, true);
   assert.equal(ui.byId('matrix-pair').value, '');
   await refresh([recorded, siblingPair], [...logs, ...siblingFiles], secondBatch);
   assert.equal(updates.contents, '1 new recorded pair available.');
+  assert.deepEqual(newRows().map(row => row.children[1].textContent), [43]);
+
+  const aliasBatch = {batchId: 'c'.repeat(32)};
+  const archive = {status: 'incomplete', runs: recorded.runs};
+  await refresh(pending, [], aliasBatch);
+  await refresh({...pending, sourceAttempt: archive, firstAttempt: archive}, logs, aliasBatch);
+  assert.equal(updates.contents, '1 new recorded pair available.');
+  assert.equal(newRows().length, 1);
+  assert.match(newRows()[0].children[0].contents, /Source attempt/);
+  showUpdates.listeners.get('click')();
+  assert.equal(newRows()[0].children[2].children.at(-1).focused, true);
 });
 
 test('refreshing a live retry keeps the verified attempt and its current clock', async () => {
