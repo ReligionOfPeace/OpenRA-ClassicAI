@@ -71,6 +71,7 @@ function viewer(crypto = webcrypto) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, script), 'utf8'), context, { filename: script });
   return {
     byId,
+    focus(element) { context.document.activeElement = element; },
     flushFrames() {
       const callbacks = [...frames.values()];
       frames.clear();
@@ -702,6 +703,12 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs/);
   assert.equal(selector.value, '');
   assert.equal(combat.value, '5.00');
+  const back = ui.byId('combat-matrix-return');
+  assert.equal(back.hidden, false);
+  ui.byId('matrix-overview').open = false;
+  back.listeners.get('click')();
+  assert.equal(ui.byId('matrix-overview').open, true);
+  assert.equal(ui.byId('matrix-summary').focused, true);
 
   const repaired = matrixFile('archive/b.json', timeout);
   const files = [currentFiles[0], currentFiles[1], repaired, ...currentFiles.slice(3)];
@@ -914,6 +921,43 @@ test('matrix import leaves the previous comparison intact when one log is invali
   assert.match(ui.byId('matrix-status').contents, /previous comparison is still shown/);
 });
 
+test('a later folder warning survives an in-flight cutoff load', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const records = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval,
+    observation: run.observation,
+    firstAttackTick: 1800, firstAttackMs: 72000,
+  }));
+  const pair = {status: 'completed', map: 'blitz.oramap', seed: 42,
+    commonFollowUpMs: 28000, runs: records};
+  const second = matrixFile('b.json', b);
+  let finishRead;
+  folder.files = [
+    matrixFile('summary.json', {version: 1, pairs: [pair]}),
+    matrixFile('a.json', a),
+    {...second, text: () => new Promise(resolve => { finishRead = resolve; })},
+  ];
+  await folder.listeners.get('change')();
+  const button = ui.byId('matrix-rows').children[0].children.at(-2).children[0];
+  const opening = button.listeners.get('click')();
+  assert.equal(ui.byId('matrix-status').contents, 'Loading recorded pair…');
+  folder.files = [matrixFile('wrong-folder.json', {})];
+  await folder.listeners.get('change')();
+  finishRead(await second.text());
+  await opening;
+  assert.equal(ui.byId('matrix-pair').value, '0');
+  assert.equal(ui.byId('combat-position').value, '28.00');
+  assert.equal(ui.byId('combat-title').focused, true);
+  assert.match(ui.byId('matrix-status').contents, /contains summary.json.*previous batch/);
+  await button.listeners.get('click')();
+  assert.match(ui.byId('matrix-status').contents, /contains summary.json.*previous batch/);
+});
+
 test('a manual import takes precedence over a pending batch cutoff jump', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
@@ -942,6 +986,118 @@ test('a manual import takes precedence over a pending batch cutoff jump', async 
   assert.equal(ui.byId('combat-title').focused, undefined);
 });
 
+
+test('refreshing a batch follows a cutoff selected while its logs are loading', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const rows = ui.byId('matrix-rows');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const records = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval,
+    observation: run.observation,
+    firstAttackTick: 1800, firstAttackMs: 72000,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  }));
+  const pair = {status: 'completed', map: 'blitz.oramap', seed: 42,
+    commonFollowUpMs: 28000, runs: records};
+  const manifest = matrixFile('summary.json', {version: 1, pairs: [pair]});
+  const first = matrixFile('a.json', a);
+  const second = matrixFile('b.json', b);
+  let completeOldRead;
+  folder.files = [manifest, first, {...second, arrayBuffer: () =>
+    new Promise(resolve => { completeOldRead = resolve; })}];
+  await folder.listeners.get('change')();
+  const oldCutoff = rows.children[0].children.at(-2).children[0];
+  const opening = oldCutoff.listeners.get('click')();
+  assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
+
+  const siblingRuns = [a, b].map(run => ({...run, setup: {...run.setup, seed: 43}}));
+  const sibling = {...pair, seed: 43, runs: siblingRuns.map((run, index) => ({
+    ...records[index], log: 'sibling-' + records[index].log,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  }))};
+  const refreshed = matrixFile('summary.json', {version: 1, pairs: [pair, sibling]});
+  const [siblingFirst, siblingSecond] = sibling.runs.map((record, index) => matrixFile(record.log, siblingRuns[index]));
+  let finishSiblingRead;
+  folder.files = [refreshed, first, second, siblingFirst, {...siblingSecond, arrayBuffer: () =>
+    new Promise(resolve => { finishSiblingRead = resolve; })}];
+  await folder.listeners.get('change')();
+  assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
+  assert.match(ui.byId('matrix-status').contents, /Log checksums verified.*1 new recorded pair available/);
+  assert.equal(ui.byId('combat-position').value, '28.00');
+  assert.equal(ui.byId('combat-title').focused, true);
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  const newCutoff = rows.children[0].children.at(-2).children[0];
+  assert.notEqual(newCutoff, oldCutoff);
+  assert.equal(newCutoff.focused, true);
+
+  completeOldRead(await second.arrayBuffer());
+  await opening;
+  assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
+  assert.equal(ui.byId('combat-position').value, '28.00');
+
+  const siblingCutoff = rows.children[1].children.at(-2).children[0];
+  const openingSibling = siblingCutoff.listeners.get('click')();
+  folder.files = [refreshed, first, second, siblingFirst,
+    matrixFile(sibling.runs[1].log, {...siblingRuns[1], label: 'Changed sibling recording'})];
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /SHA-256 checksum differs/);
+  assert.equal(ui.byId('combat-position').value, '28.00');
+  assert.match(ui.byId('comparison').contents, /seed 42/);
+  assert.equal(ui.byId('combat-matrix-return').hidden, false);
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  assert.equal(ui.byId('matrix-summary').focused, true);
+  finishSiblingRead(await siblingSecond.arrayBuffer());
+  await openingSibling;
+
+  folder.files = [refreshed, first, second, siblingFirst, siblingSecond];
+  await folder.listeners.get('change')();
+  assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
+  const recovered = rows.children[0].children.at(-2).children[0];
+  ui.byId('combat-matrix-return').listeners.get('click')();
+  assert.equal(recovered.focused, true);
+});
+
+test('refresh requires checksum support to follow a pending cutoff', async () => {
+  const ui = viewer(null);
+  const folder = ui.byId('matrix-folder');
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const records = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval, observation: run.observation,
+    firstAttackTick: 1800, firstAttackMs: 72000,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  }));
+  const pair = {status: 'completed', map: 'blitz.oramap', seed: 42,
+    commonFollowUpMs: 28000, runs: records};
+  const manifest = matrixFile('summary.json', {version: 1, pairs: [pair]});
+  const first = matrixFile('a.json', a);
+  const replaced = matrixFile('b.json', {...b, label: 'Replacement Run B'});
+  let finishRead;
+  const delayed = {...matrixFile('b.json', b), text: () => new Promise(resolve => { finishRead = resolve; })};
+  folder.files = [manifest, first, delayed];
+  await folder.listeners.get('change')();
+  const rows = ui.byId('matrix-rows');
+  const opening = rows.children[0].children.at(-2).children[0].listeners.get('click')();
+
+  folder.files = [manifest, first, replaced];
+  await folder.listeners.get('change')();
+  finishRead(JSON.stringify(b));
+  await opening;
+  assert.equal(ui.byId('matrix-pair').value, '');
+  assert.equal(ui.byId('combat-title').focused, undefined);
+  assert.doesNotMatch(ui.byId('comparison').contents, /Replacement Run B/);
+
+  await rows.children[0].children.at(-2).children[0].listeners.get('click')();
+  assert.match(ui.byId('matrix-status').contents, /Checksum verification unavailable/);
+  assert.match(ui.byId('comparison').contents, /Replacement Run B/);
+});
 
 test('clearing the pair selection cancels a pending matrix import', async () => {
   const ui = viewer();
@@ -1015,6 +1171,40 @@ test('batch results expose partial and unavailable pairs without loading their l
     assert.match(ui.byId('matrix-status').contents, error);
     assert.match(ui.byId('matrix-status').contents, /previous batch/);
   }
+});
+
+test('folder refresh keeps keyboard focus in the batch table', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const a = ui.sample();
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const records = [a, b].map((run, index) => ({
+    log: index === 0 ? 'a.json' : 'b.json',
+    interval: run.setup.botTickInterval,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  }));
+  const pair = {status: 'completed', map: 'blitz.oramap', seed: 42,
+    commonFollowUpMs: 28000, runs: records};
+  const manifest = matrixFile('summary.json', {version: 1, pairs: [pair]});
+  const first = matrixFile('a.json', a);
+  const second = matrixFile('b.json', b);
+  folder.files = [manifest, first, second];
+  await folder.listeners.get('change')();
+  const rows = ui.byId('matrix-rows');
+  const original = rows.children[0].children.at(-2).children[0];
+  ui.byId('matrix-overview').open = true;
+  ui.focus(original);
+
+  await folder.listeners.get('change')();
+  const refreshed = rows.children[0].children.at(-2).children[0];
+  assert.notEqual(refreshed, original);
+  assert.equal(refreshed.focused, true);
+
+  ui.focus(refreshed);
+  folder.files = [manifest, first];
+  await folder.listeners.get('change')();
+  assert.equal(ui.byId('matrix-summary').focused, true);
+  assert.equal(ui.byId('matrix-pair').value, '');
 });
 
 test('an unreadable older manifest leaves a newer batch in place', async () => {
