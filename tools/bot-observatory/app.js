@@ -183,6 +183,8 @@ const matrixFolder = document.querySelector('#matrix-folder');
 const matrixPicker = document.querySelector('#matrix-picker');
 const matrixPair = document.querySelector('#matrix-pair');
 const matrixStatus = document.querySelector('#matrix-status');
+const matrixUpdates = document.querySelector('#matrix-updates');
+const matrixShowUpdates = document.querySelector('#matrix-show-updates');
 const matrixOverview = document.querySelector('#matrix-overview');
 const matrixSummary = document.querySelector('#matrix-summary');
 const matrixContext = document.querySelector('#matrix-context');
@@ -195,6 +197,8 @@ const loadErrors = ['', ''];
 let matrixImportVersion = 0;
 let matrixVersion = 0;
 let matrixPairs = [];
+let previousMatrixCatalog = null;
+let matrixUpdatePair = null;
 let activeMatrixPair = null;
 let pendingMatrixRestore = null;
 let pendingMatrixOpen = null;
@@ -497,12 +501,45 @@ function matrixPairIdentity({entry, map}) {
     ? JSON.stringify([map, entry.seed, entry.status, ...hashes]) : null;
 }
 
-function announceNewMatrixPairs(pair, identities, previous) {
-  if (activeMatrixPair !== pair || !pair.checksumsVerified || matrixStatus.textContent !== pair.statusMessage) return;
-  const added = new Set(identities.filter(identity => identity && !previous.has(identity))).size;
-  if (added)
-    matrixStatus.textContent += ' ' + added + ' new recorded ' + (added === 1 ? 'pair' : 'pairs') + ' available.';
+function sameMatrixBatch(previous, current) {
+  if (previous.controlsKey !== current.controlsKey) return false;
+  if (previous.batchId && current.batchId) return previous.batchId === current.batchId;
+  // Older exports lack a batch identifier. A common recording can match a resumed
+  // subset. For a pending export, require the same complete set of map/seed pairs.
+  if (previous.recorded.size)
+    return [...current.recorded].some(identity => previous.recorded.has(identity));
+  return previous.pairKeys.size === current.pairKeys.size &&
+    [...current.pairKeys].every(key => previous.pairKeys.has(key));
 }
+
+function updateMatrixNotice(batchId, controls, pairKeys, identities) {
+  const previous = previousMatrixCatalog;
+  const recorded = new Set(identities.filter(Boolean));
+  const current = {batchId, controlsKey: JSON.stringify(controls), pairKeys, recorded};
+  const sameBatch = previous && sameMatrixBatch(previous, current);
+  const seen = sameBatch ? previous.seen : new Set(recorded);
+  const added = [...recorded].filter(identity => !seen.has(identity));
+  const priorNotice = sameBatch ? previous.notice : [];
+  const notice = new Set(added.length ? added : [...priorNotice].filter(identity => recorded.has(identity)));
+  for (const identity of recorded) seen.add(identity);
+  previousMatrixCatalog = {...current, seen, notice};
+
+  matrixUpdatePair = matrixPairs[identities.findIndex(identity => notice.has(identity))] ?? null;
+  matrixShowUpdates.hidden = !matrixUpdatePair;
+  if (added.length || notice.size !== previous?.notice.size) {
+    const count = notice.size;
+    matrixUpdates.textContent = count
+      ? count + ' new recorded ' + (count === 1 ? 'pair' : 'pairs') + ' available.' : '';
+    matrixShowUpdates.textContent = count === 1 ? 'Go to new pair' : 'Go to first new pair';
+  }
+}
+
+matrixShowUpdates.addEventListener('click', () => {
+  if (!matrixUpdatePair) return;
+  pendingMatrixOpen = null;
+  matrixOverview.open = true;
+  matrixUpdatePair.button.focus();
+});
 
 matrixFolder.addEventListener('click', () => {
   // Let the same directory be selected again after its manifest updates.
@@ -524,6 +561,10 @@ matrixFolder.addEventListener('change', async () => {
       throw new Error('Expected a version 1 matrix summary.');
     if (!summary.pairs.length)
       throw new Error('The matrix summary has no map and seed pairs.');
+    const {batchId} = summary;
+    if (batchId !== undefined && (typeof batchId !== 'string' || batchId.length !== 32 ||
+        !/^[0-9a-f]+$/.test(batchId)))
+      throw new Error('Invalid batch identifier in the matrix summary.');
     const pairKeys = new Set();
     for (const pair of summary.pairs) {
       if (typeof pair?.map !== 'string' || !/^[a-z0-9-]+\.oramap$/.test(pair.map) ||
@@ -563,10 +604,8 @@ matrixFolder.addEventListener('change', async () => {
     const opening = pendingMatrixOpen;
     const openingIdentity = opening && globalThis.crypto?.subtle ? matrixPairIdentity(opening.pair) : null;
     const verified = activeMatrixPair?.checksumsVerified;
-    const previous = (openingIdentity || verified) && new Set(matrixPairs.map(matrixPairIdentity));
     const restore = verified && (opening || matrixPair.value === activeMatrixPair.value)
-      ? {identity: matrixPairIdentity(activeMatrixPair), origin: matrixCutoffOrigin,
-        available: previous} : pendingMatrixRestore;
+      ? {identity: matrixPairIdentity(activeMatrixPair), origin: matrixCutoffOrigin} : pendingMatrixRestore;
     ++matrixVersion;
     pendingMatrixOpen = null;
     setActiveMatrixPair(null);
@@ -616,8 +655,9 @@ matrixFolder.addEventListener('change', async () => {
       ? matrixPairs.length + ' recorded ' + (matrixPairs.length === 1 ? 'pair' : 'pairs') + ' available.'
       : 'This folder has no recorded pairs with both logs.';
 
-    if (!focusedPair && !openingIdentity && !restore?.identity) return;
     const identities = matrixPairs.map(matrixPairIdentity);
+    updateMatrixNotice(batchId, controls, pairKeys, identities);
+    if (!focusedPair && !openingIdentity && !restore?.identity) return;
     const matchingPair = identity => {
       if (!identity) return null;
       const first = identities.indexOf(identity);
@@ -630,7 +670,6 @@ matrixFolder.addEventListener('change', async () => {
     const openPair = matchingPair(openingIdentity);
     if (openPair) {
       await openMatrixPair(openPair, opening.kind, restore);
-      announceNewMatrixPairs(openPair, identities, previous);
       return;
     }
     if (restore?.identity) {
@@ -638,10 +677,8 @@ matrixFolder.addEventListener('change', async () => {
       const pair = matchingPair(restore.identity);
       if (pair) {
         matrixPair.value = pair.value;
-        if (await loadMatrixPair(true) && activeMatrixPair === pair) {
+        if (await loadMatrixPair(true) && activeMatrixPair === pair)
           matrixCutoffOrigin = restore.origin;
-          announceNewMatrixPairs(pair, identities, restore.available);
-        }
       } else {
         matrixStatus.textContent += ' The previous comparison is still shown.';
       }

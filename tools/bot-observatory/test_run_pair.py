@@ -164,6 +164,7 @@ class MatrixTests(unittest.TestCase):
             manifest, = root.glob("matrix-*/viewer/summary.json")
             summary = json.loads(manifest.read_text(encoding="utf-8"))
             self.assertIn("OpenRA.Game.dll", summary["buildSha256"])
+            self.assertRegex(summary["batchId"], r"^[0-9a-f]{32}$")
             self.assertEqual(summary["requestedCheckpointTicks"], 250)
             failed, no_attack, first, second = summary["pairs"]
             self.assertEqual(failed["status"], "failed")
@@ -816,7 +817,21 @@ class MatrixVerificationTests(unittest.TestCase):
             _, _, recovered = runner["prepare_matrix_retry"](options)
         self.assertEqual(recovered[launches[0]], [source, first])
 
+    def test_rejects_invalid_optional_batch_identifier(self):
+        self.assertEqual(self.verify()[0], 0)
+        for identifier in (None, "f" * 31, "z" * 32, "f" * 32 + "\n"):
+            with self.subTest(identifier=identifier):
+                self.summary["batchId"] = identifier
+                path = self.viewer / "summary.json"
+                path.write_text(json.dumps(self.summary), encoding="utf-8")
+                errors = io.StringIO()
+                with redirect_stderr(errors), self.assertRaises(SystemExit) as raised:
+                    main(["--verify-matrix", str(self.viewer)])
+                self.assertEqual(raised.exception.code, 1)
+                self.assertIn("invalid batch identifier", errors.getvalue())
+
     def test_retries_only_unfinished_pairs_with_original_settings(self):
+        self.summary["batchId"] = "a" * 32
         self.summary["requestedCheckpointTicks"] = 250
         self.summary["platform"] = "Default"
         self.summary["stopAtObjectives"] = True
@@ -849,6 +864,7 @@ class MatrixVerificationTests(unittest.TestCase):
                 self.assertEqual(main(args[:-2]), 0)
                 inherited, _, _, _ = context["run_matrix"].call_args.args
             self.assertEqual((inherited.timeout, inherited.platform), (120, "Default"))
+            self.assertEqual(config.batch_id, "a" * 32)
             self.assertEqual(pairs, [("warwind.oramap", 43), ("blitz.oramap", 42)])
             self.assertEqual(source_hash, hashlib.sha256(metadata).hexdigest())
             self.assertEqual((config.intervals, config.opponent, config.max_ticks, config.timeout),
