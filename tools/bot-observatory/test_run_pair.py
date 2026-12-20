@@ -183,11 +183,14 @@ class MatrixTests(unittest.TestCase):
         cases = (
             (b'{"version":1}', "setup object"),
             (b'{"version":1', "Expecting"),
+            (json.dumps({**complete, "version": True}).encode(), "version 1 match data"),
             (json.dumps({**complete, "events": ["attack"]}).encode(), "Invalid match milestones"),
             (json.dumps({**complete, "observation": {"stopReason": "in_progress",
                                                      "observedThroughTick": -1}}).encode(), "observation tick"),
             (json.dumps({**complete, "observation": {**complete["observation"], "exact": False}}).encode(),
              "endpoint is not exact"),
+            (json.dumps({**complete, "observation": {**complete["observation"], "tickLimit": 300.0}}).encode(),
+             "configured tick limit"),
         )
         with TemporaryDirectory() as directory:
             path = Path(directory) / "match-test.json"

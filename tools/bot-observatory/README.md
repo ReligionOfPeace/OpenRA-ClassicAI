@@ -220,6 +220,8 @@ failed. Other pairs continue recording. Both captured files are staged before
 either final filename appears. The summary references the new files only
 after both have been published. A failed publication leaves an earlier retry
 archive available if one was already published.
+An interruption stops the batch even if its last checkpoint cannot be read.
+The summary identifies the interrupted pair so it can be resumed.
 In the browser viewer, choose the `viewer` subfolder and select a recorded pair
 to open both logs together. Expand **Batch results** and use **Open pair**
 to load an available attempt directly from its row. The row button marks

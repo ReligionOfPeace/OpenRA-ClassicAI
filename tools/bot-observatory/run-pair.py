@@ -124,7 +124,8 @@ def validate_match_endpoint(match, expected_limit):
         raise ValueError("Objective endpoint requires objective stopping to be enabled.")
     if reason in PLANNED_STOPS and not exact:
         raise ValueError("Completed match endpoint is not exact.")
-    if (observation.get("tickLimit") != expected_limit or
+    tick_limit = observation.get("tickLimit")
+    if ((tick_limit is not None and type(tick_limit) is not int) or tick_limit != expected_limit or
             (expected_limit is not None and end > expected_limit) or
             (reason == "tick_limit" and end != expected_limit)):
         raise ValueError("The endpoint is inconsistent with the configured tick limit.")
@@ -141,7 +142,8 @@ def read_stopped_match(path, reason, expected_limit):
     data = path.read_bytes()
     try:
         match = json.loads(data)
-        if not isinstance(match, dict) or match.get("version") != 1 or not isinstance(match.get("setup"), dict):
+        if (not isinstance(match, dict) or type(match.get("version")) is not int or match["version"] != 1 or
+                not isinstance(match.get("setup"), dict)):
             raise ValueError("Expected version 1 match data with a setup object.")
         validate_match_events(match.get("events"))
         observation = match.get("observation", {})
