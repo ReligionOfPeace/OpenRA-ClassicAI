@@ -92,10 +92,12 @@ def prepare_profile(args, session):
                         uid, archive, version, tuple(sorted(waves)))
 
 
-def mark_interrupted(path, match, reason):
+def read_stopped_match(path, reason):
+    data = path.read_bytes()
+    match = json.loads(data)
     observation = match.get("observation", {})
     if observation.get("stopReason") not in (None, "in_progress"):
-        return match
+        return match, data
     last_event = max((event["tick"] for event in match["events"]), default=0)
     match["observation"] = {
         **observation,
@@ -104,9 +106,10 @@ def mark_interrupted(path, match, reason):
         "exact": False,
     }
     temp = path.with_suffix(".runner-tmp")
-    temp.write_text(json.dumps(match, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    data = (json.dumps(match, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    temp.write_bytes(data)
     temp.replace(path)
-    return match
+    return match, data
 
 
 def check_wave_schedule(log_path, tick_limit, wave_ticks):
@@ -168,7 +171,7 @@ def run_match(args, session, interval, profile):
             files = list(run.glob("match-*.json"))
             if len(files) == 1:
                 path = files[0]
-                match = mark_interrupted(path, json.loads(path.read_text(encoding="utf-8")), interrupted)
+                match, data = read_stopped_match(path, interrupted)
 
     if len(files) != 1:
         raise RuntimeError(f"Expected one match log (OpenRA exit {process.returncode}). See {log_file}.")
@@ -191,7 +194,7 @@ def run_match(args, session, interval, profile):
         check_wave_schedule(log_file, args.max_ticks, profile.wave_ticks)
     print(f"Interval {interval} stopped at tick {observation['observedThroughTick']} "
           f"with reason {observation['stopReason']}.", flush=True)
-    return match
+    return match, data
 
 
 def combat_window(matches):
@@ -365,9 +368,10 @@ def compare_logs(argv):
 
 def run_session(args, session):
     profile = prepare_profile(args, session)
-    matches = tuple(run_match(args, session, interval, profile) for interval in args.intervals)
+    recordings = tuple(run_match(args, session, interval, profile) for interval in args.intervals)
+    matches = [match for match, _ in recordings]
     benchmark_limit = args.max_ticks if args.benchmark else None
-    return print_comparison(*matches, benchmark_limit), matches
+    return print_comparison(*matches, benchmark_limit), recordings
 
 
 def read_matrix_log_bytes(viewer, record):
@@ -853,20 +857,20 @@ def write_matrix_summary(viewer, summary):
     temporary.replace(viewer / "summary.json")
 
 
-def export_matrix_pair(viewer, session, directory, intervals, matches, passed):
+def export_matrix_pair(viewer, directory, intervals, recordings, passed):
+    matches = [match for match, _ in recordings]
     attacks, _, cutoff = combat_window(matches)
     records = []
-    for interval, attack, match in zip(intervals, attacks, matches):
-        source, = (session / f"interval-{interval}").glob("match-*.json")
+    for interval, attack, (match, data) in zip(intervals, attacks, recordings):
         relative = f"{directory}/interval-{interval}.json"
         destination = viewer / relative
         destination.parent.mkdir(exist_ok=True, parents=True)
-        shutil.copyfile(source, destination)
+        destination.write_bytes(data)
         records.append({
             "interval": interval, "firstAttackTick": attack,
             "firstAttackMs": None if attack is None else attack * match["setup"]["timestepMs"],
             "observation": match["observation"], "mapUid": match["setup"]["mapUid"],
-            "log": relative, "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+            "log": relative, "sha256": hashlib.sha256(data).hexdigest(),
         })
     return {"status": "completed" if passed else "incomplete", "commonFollowUpMs": cutoff,
             "commonProductionMs": shared_production_ms(matches), "runs": records}
@@ -958,13 +962,14 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
         print(f"Recording {entry['map']} with seed {seed}.", flush=True)
         pair_args = argparse.Namespace(**(vars(args) | {"map": map_name, "seed": seed}))
         try:
-            passed, matches = run_session(pair_args, session)
-            if args.retry_timeout and any(match["observation"]["stopReason"] == "wall_timeout" for match in matches):
+            passed, recordings = run_session(pair_args, session)
+            observations = [match["observation"] for match, _ in recordings]
+            if args.retry_timeout and any(observation["stopReason"] == "wall_timeout" for observation in observations):
                 entry["firstAttempt"] = {
                     "directory": entry["directory"],
-                    "observations": [match["observation"] for match in matches],
-                    **export_matrix_pair(viewer, session, f"{entry['directory']}/first-attempt",
-                                         args.intervals, matches, passed),
+                    "observations": observations,
+                    **export_matrix_pair(viewer, f"{entry['directory']}/first-attempt",
+                                         args.intervals, recordings, passed),
                 }
                 retry = session / "retry"
                 try:
@@ -972,13 +977,12 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
                     write_matrix_summary(viewer, summary)
                     print(f"Retrying {entry['map']} seed {seed} with a {args.retry_timeout}s timeout.", flush=True)
                     pair_args.timeout = args.retry_timeout
-                    passed, matches = run_session(pair_args, retry)
-                    session = retry
+                    passed, recordings = run_session(pair_args, retry)
                 except RECORDING_ERRORS as error:
                     entry["retryError"] = str(error)
                     print(f"{entry['map']} seed {seed}: retry failed, retaining first-attempt logs. {error}",
                           file=sys.stderr, flush=True)
-            entry.update(export_matrix_pair(viewer, session, entry["directory"], args.intervals, matches, passed))
+            entry.update(export_matrix_pair(viewer, entry["directory"], args.intervals, recordings, passed))
         except KeyboardInterrupt:
             entry["status"] = "interrupted"
             write_matrix_summary(viewer, summary)
