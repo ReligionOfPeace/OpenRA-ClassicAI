@@ -379,12 +379,17 @@ function setActiveMatrixPair(pair) {
   setMatrixRestore(null);
 }
 
+function focusMatrixAction(action) {
+  action.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  action.focus({preventScroll: true});
+}
+
 for (const button of matrixReturnButtons) {
   button.addEventListener('click', () => {
     matrixOverview.open = true;
     const pair = activeMatrixPair;
     if (pair) revealMatrixRow(pair.row);
-    (pair?.cutoffs[matrixCutoffOrigin] ?? pair?.button ?? matrixSummary).focus();
+    focusMatrixAction(pair?.cutoffs[matrixCutoffOrigin] ?? pair?.button ?? matrixSummary);
   });
 }
 
@@ -612,7 +617,7 @@ matrixShowUpdates.addEventListener('click', () => {
   pendingMatrixOpen = null;
   matrixOverview.open = true;
   revealMatrixRow(matrixUpdatePair.row);
-  matrixUpdatePair.button.focus();
+  focusMatrixAction(matrixUpdatePair.button);
 });
 
 matrixFolder.addEventListener('click', () => {
@@ -747,7 +752,7 @@ matrixFolder.addEventListener('change', async () => {
       const replacement = matchingPair(focusIdentity);
       const target = replacement && !replacement.row.hidden
         ? replacement.cutoffs[focus.matrixCutoff] ?? replacement.button : matrixSummary;
-      target.focus();
+      focusMatrixAction(target);
     }
     const openPair = matchingPair(openingIdentity);
     if (openPair) {

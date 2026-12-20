@@ -251,7 +251,8 @@ and **Back to Batch results** clear any filter that hides their destination.
 Open a pair to verify its logs.
 When the new manifest contains the selected attempt with the same verified log hashes,
 both clocks keep their positions. **Back to Batch results** returns to the
-cutoff that opened the comparison when that control is available. If the attempt is missing from the
+cutoff that opened the comparison when that control is available, scrolling
+it into view in the table. If the attempt is missing from the
 new folder or its logs fail verification, the previous comparison stays
 visible and **Back to Batch results** focuses the table summary. Reopen a
 folder with that attempt and both valid logs to restore the selection. If a refresh arrives while a chosen pair is loading, a browser

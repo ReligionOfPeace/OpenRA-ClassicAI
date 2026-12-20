@@ -26,6 +26,7 @@ class Element {
   getBoundingClientRect() { return { width: 0, height: 0 }; }
   getContext() { return null; }
   focus() { this.focused = true; }
+  scrollIntoView(options) { this.scrollRequested = options; }
   addEventListener(event, listener) { this.listeners.set(event, listener); }
   createTHead() { return this.insertRow(); }
   createTBody() { return this.insertRow(); }
@@ -1519,6 +1520,7 @@ test('batch map filters combine with new recordings and preserve cutoff navigati
   assert.equal(maps.value, 'blitz');
   assert.equal(newOnly.checked, false);
   assert.equal(rows.children[0].children.at(-1).children[0].focused, true);
+  assert.equal(rows.children[0].children.at(-1).children[0].scrollRequested.inline, 'nearest');
   assert.equal(filterStatus.contents, 'Showing 1 of 2 rows.');
   assert.equal(clearFilters.hidden, true);
 
