@@ -612,6 +612,8 @@ test('related batches announce newly recorded pairs without a selection', async 
   const folder = ui.byId('matrix-folder');
   const updates = ui.byId('matrix-updates');
   const showUpdates = ui.byId('matrix-show-updates');
+  const filter = ui.byId('matrix-new-only');
+  const filterLabel = ui.byId('matrix-new-filter');
   const a = ui.sample();
   const b = {...a, setup: {...a.setup, botTickInterval: 4}};
   const record = (log, run) => ({
@@ -633,9 +635,11 @@ test('related batches announce newly recorded pairs without a selection', async 
   assert.equal(newRows().length, 0);
   assert.equal(updates.contents, '');
   assert.equal(showUpdates.hidden, true);
+  assert.equal(filterLabel.hidden, true);
   await refresh(recorded, logs);
   assert.equal(updates.contents, '1 new recorded pair available.');
   assert.equal(showUpdates.hidden, false);
+  assert.equal(filterLabel.hidden, true);
   assert.equal(ui.byId('matrix-pair').value, '');
   assert.equal(ui.byId('matrix-status').contents, '1 recorded pair available.');
   await refresh(recorded, logs);
@@ -691,6 +695,10 @@ test('related batches announce newly recorded pairs without a selection', async 
   assert.equal(updates.contents, '1 new recorded pair available.');
   assert.equal(showUpdates.contents, 'Go to new pair');
   assert.deepEqual(newRows().map(row => row.children[1].textContent), [43]);
+  assert.equal(filterLabel.hidden, false);
+  filter.checked = true;
+  filter.listeners.get('change')();
+  assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [true, false]);
   const siblingOpen = newRows()[0].children[2].children.at(-1);
   showUpdates.listeners.get('click')();
   assert.equal(siblingOpen.focused, true);
@@ -699,9 +707,14 @@ test('related batches announce newly recorded pairs without a selection', async 
   assert.equal(updates.contents, '1 new recorded pair available.');
   assert.deepEqual(newRows().map(row => row.children[1].textContent), [43]);
 
+  assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [true, false]);
   const aliasBatch = {batchId: 'c'.repeat(32)};
+
   const archive = {status: 'incomplete', runs: recorded.runs};
   await refresh(pending, [], aliasBatch);
+  assert.equal(filterLabel.hidden, true);
+  assert.equal(filter.checked, false);
+  assert.equal(ui.byId('matrix-rows').children[0].hidden, false);
   await refresh({...pending, sourceAttempt: archive, firstAttempt: archive}, logs, aliasBatch);
   assert.equal(updates.contents, '1 new recorded pair available.');
   assert.equal(newRows().length, 1);
@@ -759,7 +772,14 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   assert.match(selector.contents, /Retry/);
   assert.equal(rows.children[0].children[2].children.at(-1).getAttribute('aria-current'), 'true');
   const restoredCutoff = rows.children[0].children.at(-2).children[0];
+  const filter = ui.byId('matrix-new-only');
+  filter.checked = true;
+  filter.listeners.get('change')();
+  assert.equal(rows.children[0].hidden, true);
+  assert.equal(selector.value, '0');
   ui.byId('combat-matrix-return').listeners.get('click')();
+  assert.equal(filter.checked, false);
+  assert.equal(rows.children[0].hidden, false);
   assert.notEqual(restoredCutoff, originalCutoff);
   assert.equal(restoredCutoff.focused, true);
 
