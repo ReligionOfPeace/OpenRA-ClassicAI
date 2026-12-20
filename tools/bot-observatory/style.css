@@ -20,6 +20,11 @@ p { color: #b5c7be; }
 #matrix-updates:empty { margin: 0; }
 #matrix-overview { margin-bottom: 1.25rem; }
 #matrix-overview summary { width: fit-content; cursor: pointer; color: #b9ead0; }
+.matrix-filters { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem 1rem; }
+#matrix-map { font: inherit; }
+.matrix-filter-feedback { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .65rem; }
+#matrix-filter-status { margin: 0; }
+#matrix-filter-status:not(:empty) { margin-top: .4rem; }
 .matrix-table { margin-top: .6rem; overflow-x: auto; }
 .matrix-table td, .matrix-table th { padding: .55rem .75rem; vertical-align: top; }
 .matrix-table .matrix-new-recording { color: #b9ead0; font-weight: 600; }

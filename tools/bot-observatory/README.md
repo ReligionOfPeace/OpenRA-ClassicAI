@@ -236,17 +236,23 @@ the current batch stays available. When a refreshed batch adds recordings with
 declared checksums and both log files, the viewer announces their availability
 even with no pair selected. New matrix exports carry a batch identifier that
 a retry inherits, so fresh runs with identical settings stay separate.
-For older exports the viewer matches shared recordings or pending batch
-settings and map/seed pairs. The **Batch results** table labels each newly
+For older exports the viewer matches shared recording declarations, or the
+same settings and map/seed pairs when no recording has been declared. The **Batch results** table labels each newly
 available recording, including when several arrive in one refresh. Use **Go
 to new pair** to focus the first new recording's **Open pair** button while
-keeping the current comparison. **Show only new recordings** narrows the
-table while new and older rows coexist. The filter choice survives refreshes
-of that batch while its new recordings remain available. **Back to Batch results** restores
-the full table when its originating row is hidden. Open a pair to verify its logs.
+keeping the current comparison. In a multi-map batch, use **Map** to show
+one map. **Show only new recordings** can narrow those results further. A
+same-batch refresh keeps the selected map while it is present and keeps the
+new-only filter while new recordings remain available. If a new pair is
+still declared in the manifest and its logs are temporarily missing, the
+table shows the available rows until the new recording returns. If no rows match,
+**Clear filters** restores the whole table. **Go to new pair**
+and **Back to Batch results** clear any filter that hides their destination.
+Open a pair to verify its logs.
 When the new manifest contains the selected attempt with the same verified log hashes,
 both clocks keep their positions. **Back to Batch results** returns to the
-cutoff that opened the comparison when that control is available. If the attempt is missing from the
+cutoff that opened the comparison when that control is available, scrolling
+it into view in the table. If the attempt is missing from the
 new folder or its logs fail verification, the previous comparison stays
 visible and **Back to Batch results** focuses the table summary. Reopen a
 folder with that attempt and both valid logs to restore the selection. If a refresh arrives while a chosen pair is loading, a browser

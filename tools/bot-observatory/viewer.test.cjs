@@ -26,6 +26,7 @@ class Element {
   getBoundingClientRect() { return { width: 0, height: 0 }; }
   getContext() { return null; }
   focus() { this.focused = true; }
+  scrollIntoView(options) { this.scrollRequested = options; }
   addEventListener(event, listener) { this.listeners.set(event, listener); }
   createTHead() { return this.insertRow(); }
   createTBody() { return this.insertRow(); }
@@ -716,6 +717,36 @@ test('related batches announce newly recorded pairs without a selection', async 
   assert.equal(filterLabel.hidden, false);
   assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [true, false]);
 
+  // The manifest still declares the new recording when folder sync temporarily omits a log.
+  await refresh([recorded, siblingPair], [...logs, siblingFiles[0]], secondBatch);
+  assert.equal(updates.contents, '');
+  assert.equal(newRows().length, 0);
+  assert.equal(filterLabel.hidden, true);
+  assert.equal(filter.checked, true);
+  assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [false, false]);
+
+  await refresh([recorded, siblingPair], [...logs, ...siblingFiles], secondBatch);
+  assert.equal(updates.contents, '1 new recorded pair available.');
+  assert.deepEqual(newRows().map(row => row.children[1].textContent), [43]);
+  assert.equal(filter.checked, true);
+  assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [true, false]);
+
+  // A legacy folder can have no accessible recording while its only new pair is syncing.
+  const otherRequest = {...sibling, map: 'ore-gardens.oramap'};
+  await refresh([pending, otherRequest]);
+  await refresh([recorded, otherRequest], logs);
+  filter.checked = true;
+  filter.listeners.get('change')();
+  await refresh([recorded, otherRequest], logs.slice(0, 1));
+  assert.equal(filter.checked, true);
+  assert.equal(filterLabel.hidden, true);
+  await refresh([recorded, otherRequest], []);
+  assert.equal(filter.checked, true);
+  await refresh([recorded, otherRequest], logs);
+  assert.deepEqual(newRows().map(row => row.children[1].textContent), [42]);
+  assert.equal(filter.checked, true);
+  assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [false, true]);
+
   const aliasBatch = {batchId: 'c'.repeat(32)};
 
   const archive = {status: 'incomplete', runs: recorded.runs};
@@ -1402,4 +1433,118 @@ test('the batch picker labels a production cutoff when neither first attack was 
   assert.match(ui.byId('matrix-status').contents, /Loaded a.json and b.json/);
   assert.equal(ui.byId('combat-content').hidden, true);
   assert.equal(ui.byId('economy-position').value, '100.00');
+});
+
+test('batch map filters combine with new recordings and preserve cutoff navigation', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const maps = ui.byId('matrix-map');
+  const newOnly = ui.byId('matrix-new-only');
+  const filterStatus = ui.byId('matrix-filter-status');
+  const clearFilters = ui.byId('matrix-clear-filters');
+  const rows = ui.byId('matrix-rows');
+  const batch = 'a'.repeat(32);
+
+  function recording(map, seed) {
+    const logs = [2, 4].map(interval => {
+      const log = ui.sample();
+      Object.assign(log.setup, {seed, timestepMs: 40, botTickInterval: interval});
+      return log;
+    });
+    const entries = logs.map((log, index) => ({
+      log: map + '/' + index + '.json',
+      interval: log.setup.botTickInterval,
+      mapUid: log.setup.mapUid,
+      observation: log.observation,
+      firstAttackTick: 1800,
+      firstAttackMs: 72000,
+      sha256: createHash('sha256').update(JSON.stringify(log)).digest('hex'),
+    }));
+    const pending = {status: 'pending', map: map + '.oramap', seed};
+    const entry = {...pending, status: 'completed', commonFollowUpMs: 28000, commonProductionMs: 100000, runs: entries};
+    return {entry, pending, files: entries.map((record, index) => matrixFile(record.log, logs[index]))};
+  }
+
+  const older = recording('blitz', 42);
+  const arrival = recording('ore-gardens', 43);
+  async function refresh(entries, files, batchId = batch) {
+    folder.files = [matrixFile('summary.json', {version: 1, batchId, pairs: entries}), ...files];
+    await folder.listeners.get('change')();
+  }
+
+  const complete = [older.entry, arrival.entry];
+  const fullLogs = [...older.files, ...arrival.files];
+  await refresh([older.entry, arrival.pending], older.files);
+  assert.deepEqual(maps.children.map(option => option.value), ['', 'blitz', 'ore-gardens']);
+  assert.equal(ui.byId('matrix-map-filter').hidden, false);
+  const oldCutoff = rows.children[0].children.at(-1).children[0];
+  await oldCutoff.listeners.get('click')();
+  assert.match(ui.byId('matrix-status').contents, /Log checksums verified/);
+  maps.value = 'blitz';
+  maps.listeners.get('change')();
+  assert.deepEqual(rows.children.map(row => row.hidden), [false, true]);
+
+  const previousOptions = [...maps.children];
+  await refresh(complete, fullLogs);
+  maps.children.forEach((option, index) => assert.equal(option, previousOptions[index]));
+  assert.equal(maps.value, 'blitz');
+  assert.equal(ui.byId('economy-time').value, '100.00');
+  newOnly.checked = true;
+  newOnly.listeners.get('change')();
+  assert.deepEqual(rows.children.map(row => row.hidden), [true, true]);
+  assert.equal(filterStatus.contents, 'No rows match the selected filters.');
+  assert.equal(clearFilters.hidden, false);
+  clearFilters.listeners.get('click')();
+  assert.equal(maps.value, '');
+  assert.equal(newOnly.checked, false);
+  assert.equal(clearFilters.hidden, true);
+  assert.equal(maps.focused, true);
+  assert.equal(ui.byId('matrix-pair').value, '0');
+  maps.value = 'blitz';
+  maps.listeners.get('change')();
+  newOnly.checked = true;
+  newOnly.listeners.get('change')();
+
+  ui.byId('matrix-show-updates').listeners.get('click')();
+  assert.equal(maps.value, '');
+  assert.equal(newOnly.checked, true);
+  assert.equal(filterStatus.contents, 'Showing 1 of 2 rows.');
+  assert.equal(clearFilters.hidden, true);
+  assert.deepEqual(rows.children.map(row => row.hidden), [true, false]);
+  assert.equal(rows.children[1].children[2].children.at(-1).focused, true);
+  assert.equal(ui.byId('matrix-pair').value, '0');
+
+  maps.value = 'blitz';
+  maps.listeners.get('change')();
+  ui.byId('economy-matrix-return').listeners.get('click')();
+  assert.equal(maps.value, 'blitz');
+  assert.equal(newOnly.checked, false);
+  assert.equal(rows.children[0].children.at(-1).children[0].focused, true);
+  assert.equal(rows.children[0].children.at(-1).children[0].scrollRequested.inline, 'nearest');
+  assert.equal(filterStatus.contents, 'Showing 1 of 2 rows.');
+  assert.equal(clearFilters.hidden, true);
+
+  maps.value = 'ore-gardens';
+  maps.listeners.get('change')();
+  ui.byId('economy-matrix-return').listeners.get('click')();
+  assert.equal(maps.value, '');
+  assert.equal(rows.children[0].hidden, false);
+  assert.equal(rows.children[0].children.at(-1).children[0].focused, true);
+
+  maps.value = 'ore-gardens';
+  maps.listeners.get('change')();
+  await refresh([arrival.entry], arrival.files);
+  assert.equal(maps.value, 'ore-gardens');
+  assert.equal(ui.byId('matrix-map-filter').hidden, true);
+  await refresh(complete, fullLogs);
+  assert.equal(maps.value, 'ore-gardens');
+  await refresh([older.entry], older.files);
+  assert.equal(maps.value, '');
+  assert.equal(rows.children[0].hidden, false);
+  await refresh(complete, fullLogs);
+  maps.value = 'blitz';
+  maps.listeners.get('change')();
+  await refresh(complete, fullLogs, 'b'.repeat(32));
+  assert.equal(maps.value, '');
+  assert.deepEqual(rows.children.map(row => row.hidden), [false, false]);
 });
