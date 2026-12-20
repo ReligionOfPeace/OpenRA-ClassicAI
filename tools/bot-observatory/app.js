@@ -554,6 +554,19 @@ matrixClearFilters.addEventListener('click', () => {
   (matrixMapFilter.hidden ? matrixSummary : matrixMap).focus();
 });
 
+function updateMatrixMapOptions(maps, preserveSelection) {
+  const selected = preserveSelection && maps.has(matrixMap.value) ? matrixMap.value : '';
+  const options = [...matrixMap.children].slice(1);
+  if (options.length !== maps.size || options.some(option => !maps.has(option.value))) {
+    matrixMap.replaceChildren();
+    cell(matrixMap, 'option', 'All maps').value = '';
+    for (const map of [...maps].sort())
+      cell(matrixMap, 'option', map).value = map;
+  }
+  if (matrixMap.value !== selected) matrixMap.value = selected;
+  matrixMapFilter.hidden = maps.size < 2;
+}
+
 function updateMatrixNotice(batchId, controls, pairKeys, maps, identities) {
   const previous = previousMatrixCatalog;
   const recorded = new Set(identities.filter(Boolean));
@@ -579,13 +592,7 @@ function updateMatrixNotice(batchId, controls, pairKeys, maps, identities) {
   matrixShowUpdates.hidden = !matrixUpdatePair;
   matrixNewFilter.hidden = !matrixUpdatePair || notice.size === matrixRows.children.length;
   if (!sameBatch || !matrixUpdatePair) matrixNewOnly.checked = false;
-  const selectedMap = sameBatch && maps.has(matrixMap.value) ? matrixMap.value : '';
-  matrixMap.replaceChildren();
-  cell(matrixMap, 'option', 'All maps').value = '';
-  for (const map of [...maps].sort())
-    cell(matrixMap, 'option', map).value = map;
-  matrixMap.value = selectedMap;
-  matrixMapFilter.hidden = maps.size < 2;
+  updateMatrixMapOptions(maps, sameBatch);
   updateMatrixRowVisibility();
   if (added.length || notice.size !== previous?.notice.size) {
     const count = notice.size;

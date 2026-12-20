@@ -1453,7 +1453,9 @@ test('batch map filters combine with new recordings and preserve cutoff navigati
   maps.listeners.get('change')();
   assert.deepEqual(rows.children.map(row => row.hidden), [false, true]);
 
+  const previousOptions = [...maps.children];
   await refresh(complete, fullLogs);
+  maps.children.forEach((option, index) => assert.equal(option, previousOptions[index]));
   assert.equal(maps.value, 'blitz');
   assert.equal(ui.byId('economy-time').value, '100.00');
   newOnly.checked = true;
