@@ -152,6 +152,11 @@ class MatrixTests(unittest.TestCase):
             second.touch()
             self.assertEqual(len(find(folder)), 4)
 
+            second.unlink()
+            original.unlink()
+            (folder / (original.stem + " 12.json")).unlink()
+            self.assertEqual(find(folder), [])
+
     def test_stopped_log_snapshot_preserves_terminal_bytes_and_marks_a_checkpoint(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "match-test.json"

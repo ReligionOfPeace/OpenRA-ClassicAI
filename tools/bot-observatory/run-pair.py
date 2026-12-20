@@ -94,12 +94,16 @@ def prepare_profile(args, session):
 
 def recorded_match_files(directory):
     files = list(directory.glob("match-*.json"))
+    recording_name = r"match-[0-9a-f]{32}"
+    copy_suffix = r" [1-9][0-9]*\.json"
+    if len(files) == 1 and re.fullmatch(recording_name + copy_suffix, files[0].name):
+        return []
     if len(files) < 2:
         return files
-    originals = [path for path in files if re.fullmatch(r"match-[0-9a-f]{32}\.json", path.name)]
+    originals = [path for path in files if re.fullmatch(recording_name + r"\.json", path.name)]
     if len(originals) == 1:
         original, = originals
-        copy = re.compile(re.escape(original.stem) + r" [1-9][0-9]*\.json")
+        copy = re.compile(re.escape(original.stem) + copy_suffix)
         if all(path == original or copy.fullmatch(path.name) for path in files):
             return originals
     return files
