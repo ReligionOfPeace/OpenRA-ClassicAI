@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from typing import Optional
+from uuid import uuid4
 
 from benchmark_map import MAP_NAME, wave_schedule, write_benchmark_map
 
@@ -568,6 +569,9 @@ def parse_matrix_summary(data):
     summary = json.loads(data)
     if not isinstance(summary, dict) or summary.get("version") != 1:
         raise ValueError("Expected a version 1 matrix summary.")
+    if "batchId" in summary and (not isinstance(summary["batchId"], str) or
+                                 not re.fullmatch(r"[0-9a-f]{32}", summary["batchId"])):
+        raise ValueError("The matrix has an invalid batch identifier.")
     pairs, intervals = summary["pairs"], summary["intervals"]
     if (not isinstance(pairs, list) or not pairs or not isinstance(intervals, list) or len(intervals) != 2 or
             any(type(interval) is not int or interval < 1 for interval in intervals) or intervals[0] == intervals[1]):
@@ -784,6 +788,7 @@ def prepare_matrix_retry(args):
     viewer = args.retry_matrix.resolve()
     data = (viewer / "summary.json").read_bytes()
     summary = parse_matrix_summary(data)
+    args.batch_id = summary.get("batchId")
     opponent = summary["opponent"]
     if opponent not in (*BOT_PROFILES, "observatory-fixed"):
         raise ValueError("The source matrix has an unknown opponent profile.")
@@ -897,6 +902,7 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
         ]
     summary = {
         "version": 1,
+        "batchId": getattr(args, "batch_id", None) or uuid4().hex,
         "buildSha256": {
             name: hashlib.sha256((args.engine / "bin" / name).read_bytes()).hexdigest()
             for name in ("OpenRA.dll", "OpenRA.Game.dll", "OpenRA.Mods.Common.dll", "OpenRA.Mods.Cnc.dll",

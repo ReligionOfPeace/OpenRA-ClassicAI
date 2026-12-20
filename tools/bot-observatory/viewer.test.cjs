@@ -607,6 +607,59 @@ test('the first attempt is selectable during a retry and opens beside the final 
   assert.match(ui.byId('matrix-status').contents, /Source attempt.*Incomplete pair/);
 });
 
+test('related batches announce newly recorded pairs without a selection', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const updates = ui.byId('matrix-updates');
+  const a = ui.sample();
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const record = (log, run) => ({
+    log, interval: run.setup.botTickInterval, observation: run.observation,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  });
+  const pending = {status: 'running', map: 'blitz.oramap', seed: 42};
+  const recorded = {...pending, status: 'completed', runs: [record('a.json', a), record('b.json', b)]};
+  const logs = [matrixFile('a.json', a), matrixFile('b.json', b)];
+  async function refresh(entry, files = [], controls = {}) {
+    folder.files = [matrixFile('summary.json', {version: 1, pairs: [entry], ...controls}), ...files];
+    await folder.listeners.get('change')();
+  }
+
+  await refresh(pending);
+  assert.equal(updates.contents, '');
+  await refresh(recorded, logs);
+  assert.equal(updates.contents, '1 new recorded pair available.');
+  assert.equal(ui.byId('matrix-pair').value, '');
+  assert.equal(ui.byId('matrix-status').contents, '1 recorded pair available.');
+  await refresh(recorded, logs);
+  assert.equal(updates.contents, '1 new recorded pair available.');
+
+  folder.files = [matrixFile('unrelated.json', {})];
+  await folder.listeners.get('change')();
+  assert.match(ui.byId('matrix-status').contents, /previous batch is still available/);
+  assert.equal(updates.contents, '1 new recorded pair available.');
+
+  await refresh({...recorded, map: 'warwind.oramap'}, logs);
+  assert.equal(updates.contents, '');
+  await refresh(pending);
+  await refresh(recorded, logs, {difficulty: 'classic-hard'});
+  assert.equal(updates.contents, '');
+
+  const firstBatch = {batchId: 'a'.repeat(32)};
+  const secondBatch = {batchId: 'b'.repeat(32)};
+  await refresh(pending, [], firstBatch);
+  await refresh(recorded, logs, secondBatch);
+  assert.equal(updates.contents, '');
+  await refresh(pending, [], firstBatch);
+  await refresh(recorded, logs.slice(0, 1), firstBatch);
+  assert.equal(updates.contents, '');
+  await refresh(recorded, logs, firstBatch);
+  assert.equal(updates.contents, '1 new recorded pair available.');
+  await refresh(recorded, logs, {batchId: null});
+  assert.match(ui.byId('matrix-status').contents, /Invalid batch identifier/);
+  assert.equal(updates.contents, '1 new recorded pair available.');
+});
+
 test('refreshing a live retry keeps the verified attempt and its current clock', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
@@ -649,7 +702,8 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   folder.files = [matrixFile('summary.json', summary), ...archiveFiles,
     matrixFile('final/a.json', a), matrixFile('final/b.json', b)];
   await folder.listeners.get('change')();
-  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified.*1 new recorded pair available/);
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.equal(ui.byId('matrix-updates').contents, '1 new recorded pair available.');
   assert.equal(selector.value, '0');
   assert.equal(combat.value, '5.00');
   assert.match(selector.contents, /Retry/);
@@ -728,7 +782,7 @@ test('refreshing a live retry keeps the verified attempt and its current clock',
   finishRead(await repaired.arrayBuffer());
   await slow;
   assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
-  assert.doesNotMatch(ui.byId('matrix-status').contents, /new recorded/);
+  assert.equal(ui.byId('matrix-updates').contents, '');
   assert.equal(selector.value, '0');
   assert.equal(combat.value, '5.00');
   assert.equal(ui.byId('economy-position').value, '42.00');
@@ -1022,12 +1076,25 @@ test('refreshing a batch follows a cutoff selected while its logs are loading', 
   }))};
   const refreshed = matrixFile('summary.json', {version: 1, pairs: [pair, sibling]});
   const [siblingFirst, siblingSecond] = sibling.runs.map((record, index) => matrixFile(record.log, siblingRuns[index]));
+  let finishRefreshedRead;
+  let markRefreshedRead;
+  const refreshedRead = new Promise(resolve => { markRefreshedRead = resolve; });
+  const heldSecond = {...second, arrayBuffer: () => {
+    markRefreshedRead();
+    return new Promise(resolve => { finishRefreshedRead = resolve; });
+  }};
   let finishSiblingRead;
-  folder.files = [refreshed, first, second, siblingFirst, {...siblingSecond, arrayBuffer: () =>
+  folder.files = [refreshed, first, heldSecond, siblingFirst, {...siblingSecond, arrayBuffer: () =>
     new Promise(resolve => { finishSiblingRead = resolve; })}];
-  await folder.listeners.get('change')();
+  const refreshing = folder.listeners.get('change')();
+  await refreshedRead;
+  assert.equal(ui.byId('matrix-status').contents, 'Loading recorded pair…');
+  assert.equal(ui.byId('matrix-updates').contents, '1 new recorded pair available.');
+  finishRefreshedRead(await second.arrayBuffer());
+  await refreshing;
   assert.equal(selector.value, '0', ui.byId('matrix-status').contents);
-  assert.match(ui.byId('matrix-status').contents, /Log checksums verified.*1 new recorded pair available/);
+  assert.match(ui.byId('matrix-status').contents, /Log checksums verified/);
+  assert.equal(ui.byId('matrix-updates').contents, '1 new recorded pair available.');
   assert.equal(ui.byId('combat-position').value, '28.00');
   assert.equal(ui.byId('combat-title').focused, true);
   ui.byId('combat-matrix-return').listeners.get('click')();
