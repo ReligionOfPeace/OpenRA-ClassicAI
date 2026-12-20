@@ -439,7 +439,9 @@ function addMatrixPair(entry, map, attempt, files, controls) {
   const row = renderBatchRow(entry, map, available, attempt);
 
   const incomplete = entry.status === 'incomplete';
-  if ((!incomplete && entry.status !== 'completed') || !available) return;
+  if ((!incomplete && entry.status !== 'completed') || pairFiles.length !== 2) return null;
+  const identity = matrixPairIdentity({entry, map});
+  if (!available) return identity;
   const combat = matrixTime(entry.commonFollowUpMs);
   const cutoff = combat || matrixTime(entry.commonProductionMs);
   const scope = incomplete ? 'provisional' : 'shared';
@@ -474,6 +476,7 @@ function addMatrixPair(entry, map, attempt, files, controls) {
     addCutoffAction(row.combatCell, 'combat');
   if (row.hasProductionCutoff)
     addCutoffAction(row.productionCell, 'production');
+  return identity;
 }
 
 const matrixCutoffViews = {
@@ -504,7 +507,7 @@ async function openMatrixPair(pair, kind, restore = null) {
 }
 
 function matrixPairIdentity({entry, map}) {
-  const hashes = entry.runs.map(run => run.sha256);
+  const hashes = entry.runs.map(run => run?.sha256);
   return hashes.every(hash => typeof hash === 'string' && sha256Pattern.test(hash))
     ? JSON.stringify([map, entry.seed, entry.status, ...hashes]) : null;
 }
@@ -523,9 +526,10 @@ function sameMatrixBatch(previous, current) {
 function updateMatrixRowVisibility() {
   let visible = 0;
   const total = matrixRows.children.length;
+  const onlyNew = matrixNewOnly.checked && matrixUpdatePair !== null;
   for (const row of matrixRows.children) {
     row.hidden = (matrixMap.value !== '' && row.dataset.map !== matrixMap.value) ||
-      (matrixNewOnly.checked && row.dataset.newRecording !== 'true');
+      (onlyNew && row.dataset.newRecording !== 'true');
     if (!row.hidden) ++visible;
   }
   const empty = !visible && total > 0;
@@ -540,7 +544,7 @@ function revealMatrixRow(row) {
   if (!row.hidden) return;
   if (matrixMap.value !== row.dataset.map)
     matrixMap.value = '';
-  if (row.dataset.newRecording !== 'true')
+  if (matrixUpdatePair && row.dataset.newRecording !== 'true')
     matrixNewOnly.checked = false;
   updateMatrixRowVisibility();
 }
@@ -567,7 +571,7 @@ function updateMatrixMapOptions(maps, preserveSelection) {
   matrixMapFilter.hidden = maps.size < 2;
 }
 
-function updateMatrixNotice(batchId, controls, pairKeys, maps, identities) {
+function updateMatrixNotice(batchId, controls, pairKeys, maps, declared, identities) {
   const previous = previousMatrixCatalog;
   const recorded = new Set(identities.filter(Boolean));
   const current = {batchId, controlsKey: JSON.stringify(controls), pairKeys, recorded};
@@ -575,12 +579,14 @@ function updateMatrixNotice(batchId, controls, pairKeys, maps, identities) {
   const seen = sameBatch ? previous.seen : new Set(recorded);
   const added = [...recorded].filter(identity => !seen.has(identity));
   const priorNotice = sameBatch ? previous.notice : [];
-  const notice = new Set(added.length ? added : [...priorNotice].filter(identity => recorded.has(identity)));
+  // A directory sync can omit a log even though its recording is still in the manifest.
+  const notice = new Set(added.length ? added : [...priorNotice].filter(identity => declared.has(identity)));
+  const unmarked = new Set([...notice].filter(identity => recorded.has(identity)));
+  const count = unmarked.size;
   for (const identity of recorded) seen.add(identity);
-  previousMatrixCatalog = {...current, seen, notice};
+  previousMatrixCatalog = {...current, seen, notice, noticeCount: count};
 
   matrixUpdatePair = null;
-  const unmarked = new Set(notice);
   for (const [index, pair] of matrixPairs.entries()) {
     // An archived alias can share the same recording. Mark the first row for that identity.
     if (!unmarked.delete(identities[index])) continue;
@@ -590,12 +596,11 @@ function updateMatrixNotice(batchId, controls, pairKeys, maps, identities) {
     matrixUpdatePair ??= pair;
   }
   matrixShowUpdates.hidden = !matrixUpdatePair;
-  matrixNewFilter.hidden = !matrixUpdatePair || notice.size === matrixRows.children.length;
-  if (!sameBatch || !matrixUpdatePair) matrixNewOnly.checked = false;
+  matrixNewFilter.hidden = !matrixUpdatePair || count === matrixRows.children.length;
+  if (!sameBatch || !notice.size) matrixNewOnly.checked = false;
   updateMatrixMapOptions(maps, sameBatch);
   updateMatrixRowVisibility();
-  if (added.length || notice.size !== previous?.notice.size) {
-    const count = notice.size;
+  if (added.length || count !== previous?.noticeCount) {
     matrixUpdates.textContent = count
       ? count + ' new recorded ' + (count === 1 ? 'pair' : 'pairs') + ' available.' : '';
     matrixShowUpdates.textContent = count === 1 ? 'Go to new pair' : 'Go to first new pair';
@@ -684,8 +689,13 @@ matrixFolder.addEventListener('change', async () => {
     matrixRows.replaceChildren();
     matrixPair.replaceChildren();
     cell(matrixPair, 'option', 'Choose a pair').value = '';
+    const declared = new Set();
     for (const entry of summary.pairs) {
       const map = entry.map.replace(/\.oramap$/, '');
+      function add(attempt, label) {
+        const identity = addMatrixPair(attempt, map, label, files, controls);
+        if (identity) declared.add(identity);
+      }
       const hasLogs = attempt => attempt?.status === 'incomplete' && Array.isArray(attempt.runs);
       const source = hasLogs(entry.sourceAttempt);
       const first = hasLogs(entry.firstAttempt);
@@ -696,18 +706,17 @@ matrixFolder.addEventListener('change', async () => {
       const earlier = Array.isArray(entry.earlierAttempts) ? entry.earlierAttempts : [];
       for (const [index, archived] of earlier.entries()) {
         if (hasLogs(archived))
-          addMatrixPair({...archived, seed: entry.seed}, map, 'Earlier attempt ' + (index + 1), files, controls);
+          add({...archived, seed: entry.seed}, 'Earlier attempt ' + (index + 1));
       }
       if (source)
-        addMatrixPair({...entry.sourceAttempt, seed: entry.seed}, map, 'Source attempt', files, controls);
+        add({...entry.sourceAttempt, seed: entry.seed}, 'Source attempt');
       if (first && (!retryFailed || archivedFallback)) {
-        addMatrixPair({...entry.firstAttempt, seed: entry.seed, retryError: entry.retryError},
-          map, 'First attempt', files, controls);
+        add({...entry.firstAttempt, seed: entry.seed, retryError: entry.retryError}, 'First attempt');
       }
       if (!archivedFallback || entry.status !== 'incomplete') {
         const attempt = retryFailed && entry.status === 'incomplete' ? 'First attempt'
           : source || first || earlier.length ? 'Retry' : '';
-        addMatrixPair(entry, map, attempt, files, controls);
+        add(entry, attempt);
       }
     }
     matrixPair.value = '';
@@ -727,7 +736,7 @@ matrixFolder.addEventListener('change', async () => {
       : 'This folder has no recorded pairs with both logs.';
 
     const identities = matrixPairs.map(matrixPairIdentity);
-    updateMatrixNotice(batchId, controls, pairKeys, maps, identities);
+    updateMatrixNotice(batchId, controls, pairKeys, maps, declared, identities);
     if (!focusedPair && !openingIdentity && !restore?.identity) return;
     const matchingPair = identity => {
       if (!identity) return null;

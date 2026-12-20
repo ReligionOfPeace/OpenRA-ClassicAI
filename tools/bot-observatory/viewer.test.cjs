@@ -716,6 +716,20 @@ test('related batches announce newly recorded pairs without a selection', async 
   assert.equal(filterLabel.hidden, false);
   assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [true, false]);
 
+  // The manifest still declares the new recording when folder sync temporarily omits a log.
+  await refresh([recorded, siblingPair], [...logs, siblingFiles[0]], secondBatch);
+  assert.equal(updates.contents, '');
+  assert.equal(newRows().length, 0);
+  assert.equal(filterLabel.hidden, true);
+  assert.equal(filter.checked, true);
+  assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [false, false]);
+
+  await refresh([recorded, siblingPair], [...logs, ...siblingFiles], secondBatch);
+  assert.equal(updates.contents, '1 new recorded pair available.');
+  assert.deepEqual(newRows().map(row => row.children[1].textContent), [43]);
+  assert.equal(filter.checked, true);
+  assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [true, false]);
+
   const aliasBatch = {batchId: 'c'.repeat(32)};
 
   const archive = {status: 'incomplete', runs: recorded.runs};

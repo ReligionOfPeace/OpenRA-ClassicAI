@@ -243,7 +243,9 @@ to new pair** to focus the first new recording's **Open pair** button while
 keeping the current comparison. In a multi-map batch, use **Map** to show
 one map. **Show only new recordings** can narrow those results further. A
 same-batch refresh keeps the selected map while it is present and keeps the
-new-only filter while new recordings remain available. If no rows match,
+new-only filter while new recordings remain available. If a new pair is
+still declared in the manifest and its logs are temporarily missing, the
+table shows the available rows until the new recording returns. If no rows match,
 **Clear filters** restores the whole table. **Go to new pair**
 and **Back to Batch results** clear any filter that hides their destination.
 Open a pair to verify its logs.
