@@ -932,15 +932,14 @@ def export_matrix_pair(viewer, directory, intervals, recordings, passed):
         staging = Path(temporary)
         for name, data in files:
             (staging / name).write_bytes(data)
-        published = []
         try:
             for name, _ in files:
-                destination = pair_directory / name
-                (staging / name).replace(destination)
-                published.append(destination)
+                (staging / name).replace(pair_directory / name)
         except (OSError, KeyboardInterrupt):
-            for path in published:
-                path.unlink(missing_ok=True)
+            for name, _ in files:
+                # A signal can arrive just after the rename returns.
+                if not (staging / name).exists():
+                    (pair_directory / name).unlink(missing_ok=True)
             raise
     return {"status": "completed" if passed else "incomplete", "commonFollowUpMs": cutoff,
             "commonProductionMs": production, "runs": records}

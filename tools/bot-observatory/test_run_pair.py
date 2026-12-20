@@ -254,6 +254,17 @@ class MatrixTests(unittest.TestCase):
                 for path, data in archive.items():
                     self.assertEqual(path.read_bytes(), data)
 
+            replace = Path.replace
+
+            def interrupt_after_promotion(path, destination):
+                replace(path, destination)
+                raise KeyboardInterrupt
+
+            with patch.object(Path, "replace", interrupt_after_promotion):
+                with self.assertRaises(KeyboardInterrupt):
+                    export(viewer, "pair-001", (2, 4), recordings, True)
+            self.assertEqual(list(pair_directory.iterdir()), [pair_directory / "first-attempt"])
+
             finished = export(viewer, "pair-001", (2, 4), recordings, True)
             self.assertEqual(finished["status"], "completed")
             for record, (_, data) in zip(finished["runs"], recordings):
