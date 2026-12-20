@@ -708,6 +708,14 @@ test('related batches announce newly recorded pairs without a selection', async 
   assert.deepEqual(newRows().map(row => row.children[1].textContent), [43]);
 
   assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [true, false]);
+  await refresh(siblingPair, siblingFiles, secondBatch);
+  assert.equal(filterLabel.hidden, true);
+  assert.equal(filter.checked, true);
+  assert.equal(ui.byId('matrix-rows').children[0].hidden, false);
+  await refresh([recorded, siblingPair], [...logs, ...siblingFiles], secondBatch);
+  assert.equal(filterLabel.hidden, false);
+  assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [true, false]);
+
   const aliasBatch = {batchId: 'c'.repeat(32)};
 
   const archive = {status: 'incomplete', runs: recorded.runs};

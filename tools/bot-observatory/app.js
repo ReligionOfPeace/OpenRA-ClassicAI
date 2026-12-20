@@ -549,7 +549,7 @@ function updateMatrixNotice(batchId, controls, pairKeys, identities) {
   }
   matrixShowUpdates.hidden = !matrixUpdatePair;
   matrixNewFilter.hidden = !matrixUpdatePair || notice.size === matrixRows.children.length;
-  if (!sameBatch || matrixNewFilter.hidden) matrixNewOnly.checked = false;
+  if (!sameBatch || !matrixUpdatePair) matrixNewOnly.checked = false;
   updateMatrixRowVisibility();
   if (added.length || notice.size !== previous?.notice.size) {
     const count = notice.size;
