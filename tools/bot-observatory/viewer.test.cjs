@@ -730,6 +730,22 @@ test('related batches announce newly recorded pairs without a selection', async 
   assert.equal(filter.checked, true);
   assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [true, false]);
 
+  // A legacy folder can have no accessible recording while its only new pair is syncing.
+  const otherRequest = {...sibling, map: 'ore-gardens.oramap'};
+  await refresh([pending, otherRequest]);
+  await refresh([recorded, otherRequest], logs);
+  filter.checked = true;
+  filter.listeners.get('change')();
+  await refresh([recorded, otherRequest], logs.slice(0, 1));
+  assert.equal(filter.checked, true);
+  assert.equal(filterLabel.hidden, true);
+  await refresh([recorded, otherRequest], []);
+  assert.equal(filter.checked, true);
+  await refresh([recorded, otherRequest], logs);
+  assert.deepEqual(newRows().map(row => row.children[1].textContent), [42]);
+  assert.equal(filter.checked, true);
+  assert.deepEqual(ui.byId('matrix-rows').children.map(row => row.hidden), [false, true]);
+
   const aliasBatch = {batchId: 'c'.repeat(32)};
 
   const archive = {status: 'incomplete', runs: recorded.runs};

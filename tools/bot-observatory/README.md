@@ -236,8 +236,8 @@ the current batch stays available. When a refreshed batch adds recordings with
 declared checksums and both log files, the viewer announces their availability
 even with no pair selected. New matrix exports carry a batch identifier that
 a retry inherits, so fresh runs with identical settings stay separate.
-For older exports the viewer matches shared recordings or pending batch
-settings and map/seed pairs. The **Batch results** table labels each newly
+For older exports the viewer matches shared recording declarations, or the
+same settings and map/seed pairs when no recording has been declared. The **Batch results** table labels each newly
 available recording, including when several arrive in one refresh. Use **Go
 to new pair** to focus the first new recording's **Open pair** button while
 keeping the current comparison. In a multi-map batch, use **Map** to show

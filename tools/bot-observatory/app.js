@@ -515,10 +515,10 @@ function matrixPairIdentity({entry, map}) {
 function sameMatrixBatch(previous, current) {
   if (previous.controlsKey !== current.controlsKey) return false;
   if (previous.batchId && current.batchId) return previous.batchId === current.batchId;
-  // Older exports lack a batch identifier. A common recording can match a resumed
-  // subset. For a pending export, require the same complete set of map/seed pairs.
-  if (previous.recorded.size)
-    return [...current.recorded].some(identity => previous.recorded.has(identity));
+  // Older exports can share a declared recording while its individual files sync.
+  // With no declared recording, require the same complete set of pending map/seed pairs.
+  if (previous.declared.size)
+    return [...current.declared].some(identity => previous.declared.has(identity));
   return previous.pairKeys.size === current.pairKeys.size &&
     [...current.pairKeys].every(key => previous.pairKeys.has(key));
 }
@@ -574,7 +574,7 @@ function updateMatrixMapOptions(maps, preserveSelection) {
 function updateMatrixNotice(batchId, controls, pairKeys, maps, declared, identities) {
   const previous = previousMatrixCatalog;
   const recorded = new Set(identities.filter(Boolean));
-  const current = {batchId, controlsKey: JSON.stringify(controls), pairKeys, recorded};
+  const current = {batchId, controlsKey: JSON.stringify(controls), pairKeys, declared};
   const sameBatch = previous && sameMatrixBatch(previous, current);
   const seen = sameBatch ? previous.seen : new Set(recorded);
   const added = [...recorded].filter(identity => !seen.has(identity));
