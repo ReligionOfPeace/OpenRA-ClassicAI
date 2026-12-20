@@ -133,6 +133,25 @@ def write_test_recording(folder, run):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_match_files_ignore_only_numbered_copies_of_the_same_recording(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            original = folder / ("match-" + "a" * 32 + ".json")
+            original.touch()
+            (folder / (original.stem + " 2.json")).touch()
+            (folder / (original.stem + " 12.json")).touch()
+            find = runner["recorded_match_files"]
+            self.assertEqual(find(folder), [original])
+
+            unrelated = folder / ("match-" + "b" * 32 + " 2.json")
+            unrelated.touch()
+            self.assertEqual(len(find(folder)), 4)
+            unrelated.unlink()
+
+            second = folder / ("match-" + "b" * 32 + ".json")
+            second.touch()
+            self.assertEqual(len(find(folder)), 4)
+
     def test_stopped_log_snapshot_preserves_terminal_bytes_and_marks_a_checkpoint(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "match-test.json"

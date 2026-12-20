@@ -92,6 +92,19 @@ def prepare_profile(args, session):
                         uid, archive, version, tuple(sorted(waves)))
 
 
+def recorded_match_files(directory):
+    files = list(directory.glob("match-*.json"))
+    if len(files) < 2:
+        return files
+    originals = [path for path in files if re.fullmatch(r"match-[0-9a-f]{32}\.json", path.name)]
+    if len(originals) == 1:
+        original, = originals
+        copy = re.compile(re.escape(original.stem) + r" [1-9][0-9]*\.json")
+        if all(path == original or copy.fullmatch(path.name) for path in files):
+            return originals
+    return files
+
+
 def read_stopped_match(path, reason):
     data = path.read_bytes()
     match = json.loads(data)
@@ -106,7 +119,7 @@ def read_stopped_match(path, reason):
         "exact": False,
     }
     temp = path.with_suffix(".runner-tmp")
-    data = (json.dumps(match, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    data = (json.dumps(match, indent=2, ensure_ascii=False) + "\n").replace("\n", os.linesep).encode("utf-8")
     temp.write_bytes(data)
     temp.replace(path)
     return match, data
@@ -168,7 +181,7 @@ def run_match(args, session, interval, profile):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-            files = list(run.glob("match-*.json"))
+            files = recorded_match_files(run)
             if len(files) == 1:
                 path = files[0]
                 match, data = read_stopped_match(path, interrupted)

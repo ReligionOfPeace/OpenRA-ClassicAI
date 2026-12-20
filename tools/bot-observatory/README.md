@@ -206,8 +206,10 @@ python3 tools/bot-observatory/run-pair.py . \
 ```
 
 The runner captures the bytes of each log at the end of its recording and
-uses those same bytes for the viewer export and checksum. The runner writes
-each pair into its own directory under a fresh `matrix-*`
+uses those same bytes for the viewer export and checksum. If a synced folder
+adds a numbered copy, the runner can still use the original when all copies
+have the same recording identifier. Multiple distinct recordings require
+investigation. The runner writes each pair into its own directory under a fresh `matrix-*`
 folder. The `viewer` subfolder contains only the comparison summary and
 match logs. Its `summary.json` updates after every pair and records the build
 hashes, run endpoints, first attack times, shared cutoff, and log locations.
