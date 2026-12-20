@@ -198,6 +198,39 @@ class MatrixTests(unittest.TestCase):
                         runner["read_stopped_match"](path, "wall_timeout", 300)
                     self.assertEqual(path.read_bytes(), raw)
 
+    def test_failed_publication_leaves_no_final_logs_and_preserves_the_archive(self):
+        export = runner["export_matrix_pair"]
+        recordings = []
+        for attack in (100, 200):
+            run = match(attack, 300)
+            run["setup"]["mapUid"] = "a" * 40
+            recordings.append((run, json.dumps(run).encode()))
+        with TemporaryDirectory() as directory:
+            viewer = Path(directory)
+            first = export(viewer, "pair-001/first-attempt", (2, 4), recordings, False)
+            pair_directory = viewer / "pair-001"
+            archive = {viewer / record["log"]: data for record, (_, data) in zip(first["runs"], recordings)}
+            for method in ("write_bytes", "replace"):
+                original = getattr(Path, method)
+
+                def fail_second_log(path, argument):
+                    if path.name == "interval-4.json":
+                        raise OSError("injected publication failure")
+                    return original(path, argument)
+
+                with self.subTest(method=method), patch.object(Path, method, fail_second_log):
+                    with self.assertRaisesRegex(OSError, "injected publication failure"):
+                        export(viewer, "pair-001", (2, 4), recordings, True)
+                self.assertEqual(list(pair_directory.iterdir()), [pair_directory / "first-attempt"])
+                for path, data in archive.items():
+                    self.assertEqual(path.read_bytes(), data)
+
+            finished = export(viewer, "pair-001", (2, 4), recordings, True)
+            self.assertEqual(finished["status"], "completed")
+            for record, (_, data) in zip(finished["runs"], recordings):
+                self.assertEqual((viewer / record["log"]).read_bytes(), data)
+                self.assertEqual(record["sha256"], hashlib.sha256(data).hexdigest())
+
     def test_matrix_saves_each_pair_and_continues_after_failure(self):
         runner_matrix = runner["run_matrix"]
         with TemporaryDirectory() as directory:

@@ -907,20 +907,36 @@ def write_matrix_summary(viewer, summary):
 def export_matrix_pair(viewer, directory, intervals, recordings, passed):
     matches = [match for match, _ in recordings]
     attacks, _, cutoff = combat_window(matches)
+    production = shared_production_ms(matches)
     records = []
+    files = []
     for interval, attack, (match, data) in zip(intervals, attacks, recordings):
-        relative = f"{directory}/interval-{interval}.json"
-        destination = viewer / relative
-        destination.parent.mkdir(exist_ok=True, parents=True)
-        destination.write_bytes(data)
+        name = f"interval-{interval}.json"
+        files.append((name, data))
         records.append({
             "interval": interval, "firstAttackTick": attack,
             "firstAttackMs": None if attack is None else attack * match["setup"]["timestepMs"],
             "observation": match["observation"], "mapUid": match["setup"]["mapUid"],
-            "log": relative, "sha256": hashlib.sha256(data).hexdigest(),
+            "log": f"{directory}/{name}", "sha256": hashlib.sha256(data).hexdigest(),
         })
+    pair_directory = viewer / directory
+    pair_directory.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(prefix=".recording-", dir=pair_directory) as temporary:
+        staging = Path(temporary)
+        for name, data in files:
+            (staging / name).write_bytes(data)
+        published = []
+        try:
+            for name, _ in files:
+                destination = pair_directory / name
+                (staging / name).replace(destination)
+                published.append(destination)
+        except (OSError, KeyboardInterrupt):
+            for path in published:
+                path.unlink(missing_ok=True)
+            raise
     return {"status": "completed" if passed else "incomplete", "commonFollowUpMs": cutoff,
-            "commonProductionMs": shared_production_ms(matches), "runs": records}
+            "commonProductionMs": production, "runs": records}
 
 
 def copy_source_attempt(viewer, directory, source, pair, subdirectory="source-attempt"):
