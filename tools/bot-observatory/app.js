@@ -187,7 +187,8 @@ const matrixUpdates = document.querySelector('#matrix-updates');
 const matrixShowUpdates = document.querySelector('#matrix-show-updates');
 const matrixMapFilter = document.querySelector('#matrix-map-filter');
 const matrixMap = document.querySelector('#matrix-map');
-const matrixFilterEmpty = document.querySelector('#matrix-filter-empty');
+const matrixFilterStatus = document.querySelector('#matrix-filter-status');
+const matrixClearFilters = document.querySelector('#matrix-clear-filters');
 const matrixNewFilter = document.querySelector('#matrix-new-filter');
 const matrixNewOnly = document.querySelector('#matrix-new-only');
 const matrixOverview = document.querySelector('#matrix-overview');
@@ -520,13 +521,19 @@ function sameMatrixBatch(previous, current) {
 }
 
 function updateMatrixRowVisibility() {
-  let visible = false;
+  let visible = 0;
+  const total = matrixRows.children.length;
   for (const row of matrixRows.children) {
     row.hidden = (matrixMap.value !== '' && row.dataset.map !== matrixMap.value) ||
       (matrixNewOnly.checked && row.dataset.newRecording !== 'true');
-    visible ||= !row.hidden;
+    if (!row.hidden) ++visible;
   }
-  matrixFilterEmpty.hidden = visible || !matrixRows.children.length;
+  const empty = !visible && total > 0;
+  const message = empty ? 'No rows match the selected filters.'
+    : visible === total ? '' : 'Showing ' + visible.toLocaleString() + ' of ' + total.toLocaleString() + ' rows.';
+  if (matrixFilterStatus.textContent !== message)
+    matrixFilterStatus.textContent = message;
+  matrixClearFilters.hidden = !empty;
 }
 
 function revealMatrixRow(row) {
@@ -540,6 +547,12 @@ function revealMatrixRow(row) {
 
 matrixMap.addEventListener('change', updateMatrixRowVisibility);
 matrixNewOnly.addEventListener('change', updateMatrixRowVisibility);
+matrixClearFilters.addEventListener('click', () => {
+  matrixMap.value = '';
+  matrixNewOnly.checked = false;
+  updateMatrixRowVisibility();
+  (matrixMapFilter.hidden ? matrixSummary : matrixMap).focus();
+});
 
 function updateMatrixNotice(batchId, controls, pairKeys, maps, identities) {
   const previous = previousMatrixCatalog;

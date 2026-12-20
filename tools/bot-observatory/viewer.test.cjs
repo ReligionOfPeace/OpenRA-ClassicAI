@@ -1409,7 +1409,8 @@ test('batch map filters combine with new recordings and preserve cutoff navigati
   const folder = ui.byId('matrix-folder');
   const maps = ui.byId('matrix-map');
   const newOnly = ui.byId('matrix-new-only');
-  const empty = ui.byId('matrix-filter-empty');
+  const filterStatus = ui.byId('matrix-filter-status');
+  const clearFilters = ui.byId('matrix-clear-filters');
   const rows = ui.byId('matrix-rows');
   const batch = 'a'.repeat(32);
 
@@ -1458,12 +1459,24 @@ test('batch map filters combine with new recordings and preserve cutoff navigati
   newOnly.checked = true;
   newOnly.listeners.get('change')();
   assert.deepEqual(rows.children.map(row => row.hidden), [true, true]);
-  assert.equal(empty.hidden, false);
+  assert.equal(filterStatus.contents, 'No rows match the selected filters.');
+  assert.equal(clearFilters.hidden, false);
+  clearFilters.listeners.get('click')();
+  assert.equal(maps.value, '');
+  assert.equal(newOnly.checked, false);
+  assert.equal(clearFilters.hidden, true);
+  assert.equal(maps.focused, true);
+  assert.equal(ui.byId('matrix-pair').value, '0');
+  maps.value = 'blitz';
+  maps.listeners.get('change')();
+  newOnly.checked = true;
+  newOnly.listeners.get('change')();
 
   ui.byId('matrix-show-updates').listeners.get('click')();
   assert.equal(maps.value, '');
   assert.equal(newOnly.checked, true);
-  assert.equal(empty.hidden, true);
+  assert.equal(filterStatus.contents, 'Showing 1 of 2 rows.');
+  assert.equal(clearFilters.hidden, true);
   assert.deepEqual(rows.children.map(row => row.hidden), [true, false]);
   assert.equal(rows.children[1].children[2].children.at(-1).focused, true);
   assert.equal(ui.byId('matrix-pair').value, '0');
@@ -1474,7 +1487,8 @@ test('batch map filters combine with new recordings and preserve cutoff navigati
   assert.equal(maps.value, 'blitz');
   assert.equal(newOnly.checked, false);
   assert.equal(rows.children[0].children.at(-1).children[0].focused, true);
-  assert.equal(empty.hidden, true);
+  assert.equal(filterStatus.contents, 'Showing 1 of 2 rows.');
+  assert.equal(clearFilters.hidden, true);
 
   maps.value = 'ore-gardens';
   maps.listeners.get('change')();
