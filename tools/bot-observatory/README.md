@@ -240,10 +240,12 @@ For older exports the viewer matches shared recordings or pending batch
 settings and map/seed pairs. The **Batch results** table labels each newly
 available recording, including when several arrive in one refresh. Use **Go
 to new pair** to focus the first new recording's **Open pair** button while
-keeping the current comparison. **Show only new recordings** narrows the
-table while new and older rows coexist. The filter choice survives refreshes
-of that batch while its new recordings remain available. **Back to Batch results** restores
-the full table when its originating row is hidden. Open a pair to verify its logs.
+keeping the current comparison. In a multi-map batch, use **Map** to show
+one map. **Show only new recordings** can narrow those results further. A
+same-batch refresh keeps the selected map while it is present and keeps the
+new-only filter while new recordings remain available. **Go to new pair**
+and **Back to Batch results** clear any filter that hides their destination.
+Open a pair to verify its logs.
 When the new manifest contains the selected attempt with the same verified log hashes,
 both clocks keep their positions. **Back to Batch results** returns to the
 cutoff that opened the comparison when that control is available. If the attempt is missing from the

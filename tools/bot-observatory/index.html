@@ -28,7 +28,11 @@
   <details id="matrix-overview" hidden>
     <summary id="matrix-summary">Batch results</summary>
     <p id="matrix-context"></p>
-    <label id="matrix-new-filter" hidden><input id="matrix-new-only" type="checkbox"> Show only new recordings</label>
+    <div class="matrix-filters">
+      <label id="matrix-map-filter" hidden>Map <select id="matrix-map"><option value="">All maps</option></select></label>
+      <label id="matrix-new-filter" hidden><input id="matrix-new-only" type="checkbox"> Show only new recordings</label>
+    </div>
+    <p id="matrix-filter-empty" role="status" hidden>No rows match the selected filters.</p>
     <div class="matrix-table">
       <table aria-label="Recorded batch results">
         <thead><tr>

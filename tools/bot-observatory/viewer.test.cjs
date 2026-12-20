@@ -1403,3 +1403,100 @@ test('the batch picker labels a production cutoff when neither first attack was 
   assert.equal(ui.byId('combat-content').hidden, true);
   assert.equal(ui.byId('economy-position').value, '100.00');
 });
+
+test('batch map filters combine with new recordings and preserve cutoff navigation', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const maps = ui.byId('matrix-map');
+  const newOnly = ui.byId('matrix-new-only');
+  const empty = ui.byId('matrix-filter-empty');
+  const rows = ui.byId('matrix-rows');
+  const batch = 'a'.repeat(32);
+
+  function recording(map, seed) {
+    const logs = [2, 4].map(interval => {
+      const log = ui.sample();
+      Object.assign(log.setup, {seed, timestepMs: 40, botTickInterval: interval});
+      return log;
+    });
+    const entries = logs.map((log, index) => ({
+      log: map + '/' + index + '.json',
+      interval: log.setup.botTickInterval,
+      mapUid: log.setup.mapUid,
+      observation: log.observation,
+      firstAttackTick: 1800,
+      firstAttackMs: 72000,
+      sha256: createHash('sha256').update(JSON.stringify(log)).digest('hex'),
+    }));
+    const pending = {status: 'pending', map: map + '.oramap', seed};
+    const entry = {...pending, status: 'completed', commonFollowUpMs: 28000, commonProductionMs: 100000, runs: entries};
+    return {entry, pending, files: entries.map((record, index) => matrixFile(record.log, logs[index]))};
+  }
+
+  const older = recording('blitz', 42);
+  const arrival = recording('ore-gardens', 43);
+  async function refresh(entries, files, batchId = batch) {
+    folder.files = [matrixFile('summary.json', {version: 1, batchId, pairs: entries}), ...files];
+    await folder.listeners.get('change')();
+  }
+
+  const complete = [older.entry, arrival.entry];
+  const fullLogs = [...older.files, ...arrival.files];
+  await refresh([older.entry, arrival.pending], older.files);
+  assert.deepEqual(maps.children.map(option => option.value), ['', 'blitz', 'ore-gardens']);
+  assert.equal(ui.byId('matrix-map-filter').hidden, false);
+  const oldCutoff = rows.children[0].children.at(-1).children[0];
+  await oldCutoff.listeners.get('click')();
+  assert.match(ui.byId('matrix-status').contents, /Log checksums verified/);
+  maps.value = 'blitz';
+  maps.listeners.get('change')();
+  assert.deepEqual(rows.children.map(row => row.hidden), [false, true]);
+
+  await refresh(complete, fullLogs);
+  assert.equal(maps.value, 'blitz');
+  assert.equal(ui.byId('economy-time').value, '100.00');
+  newOnly.checked = true;
+  newOnly.listeners.get('change')();
+  assert.deepEqual(rows.children.map(row => row.hidden), [true, true]);
+  assert.equal(empty.hidden, false);
+
+  ui.byId('matrix-show-updates').listeners.get('click')();
+  assert.equal(maps.value, '');
+  assert.equal(newOnly.checked, true);
+  assert.equal(empty.hidden, true);
+  assert.deepEqual(rows.children.map(row => row.hidden), [true, false]);
+  assert.equal(rows.children[1].children[2].children.at(-1).focused, true);
+  assert.equal(ui.byId('matrix-pair').value, '0');
+
+  maps.value = 'blitz';
+  maps.listeners.get('change')();
+  ui.byId('economy-matrix-return').listeners.get('click')();
+  assert.equal(maps.value, 'blitz');
+  assert.equal(newOnly.checked, false);
+  assert.equal(rows.children[0].children.at(-1).children[0].focused, true);
+  assert.equal(empty.hidden, true);
+
+  maps.value = 'ore-gardens';
+  maps.listeners.get('change')();
+  ui.byId('economy-matrix-return').listeners.get('click')();
+  assert.equal(maps.value, '');
+  assert.equal(rows.children[0].hidden, false);
+  assert.equal(rows.children[0].children.at(-1).children[0].focused, true);
+
+  maps.value = 'ore-gardens';
+  maps.listeners.get('change')();
+  await refresh([arrival.entry], arrival.files);
+  assert.equal(maps.value, 'ore-gardens');
+  assert.equal(ui.byId('matrix-map-filter').hidden, true);
+  await refresh(complete, fullLogs);
+  assert.equal(maps.value, 'ore-gardens');
+  await refresh([older.entry], older.files);
+  assert.equal(maps.value, '');
+  assert.equal(rows.children[0].hidden, false);
+  await refresh(complete, fullLogs);
+  maps.value = 'blitz';
+  maps.listeners.get('change')();
+  await refresh(complete, fullLogs, 'b'.repeat(32));
+  assert.equal(maps.value, '');
+  assert.deepEqual(rows.children.map(row => row.hidden), [false, false]);
+});

@@ -185,6 +185,9 @@ const matrixPair = document.querySelector('#matrix-pair');
 const matrixStatus = document.querySelector('#matrix-status');
 const matrixUpdates = document.querySelector('#matrix-updates');
 const matrixShowUpdates = document.querySelector('#matrix-show-updates');
+const matrixMapFilter = document.querySelector('#matrix-map-filter');
+const matrixMap = document.querySelector('#matrix-map');
+const matrixFilterEmpty = document.querySelector('#matrix-filter-empty');
 const matrixNewFilter = document.querySelector('#matrix-new-filter');
 const matrixNewOnly = document.querySelector('#matrix-new-only');
 const matrixOverview = document.querySelector('#matrix-overview');
@@ -379,16 +382,14 @@ for (const button of matrixReturnButtons) {
   button.addEventListener('click', () => {
     matrixOverview.open = true;
     const pair = activeMatrixPair;
-    if (pair?.row.hidden) {
-      matrixNewOnly.checked = false;
-      updateMatrixRowVisibility();
-    }
+    if (pair) revealMatrixRow(pair.row);
     (pair?.cutoffs[matrixCutoffOrigin] ?? pair?.button ?? matrixSummary).focus();
   });
 }
 
 function renderBatchRow(entry, map, available, attempt) {
   const row = document.createElement('tr');
+  row.dataset.map = map;
   matrixRows.append(row);
   const mapCell = cell(row, 'th', map);
   mapCell.setAttribute('scope', 'row');
@@ -519,13 +520,28 @@ function sameMatrixBatch(previous, current) {
 }
 
 function updateMatrixRowVisibility() {
-  for (const row of matrixRows.children)
-    row.hidden = matrixNewOnly.checked && row.dataset.newRecording !== 'true';
+  let visible = false;
+  for (const row of matrixRows.children) {
+    row.hidden = (matrixMap.value !== '' && row.dataset.map !== matrixMap.value) ||
+      (matrixNewOnly.checked && row.dataset.newRecording !== 'true');
+    visible ||= !row.hidden;
+  }
+  matrixFilterEmpty.hidden = visible || !matrixRows.children.length;
 }
 
+function revealMatrixRow(row) {
+  if (!row.hidden) return;
+  if (matrixMap.value !== row.dataset.map)
+    matrixMap.value = '';
+  if (row.dataset.newRecording !== 'true')
+    matrixNewOnly.checked = false;
+  updateMatrixRowVisibility();
+}
+
+matrixMap.addEventListener('change', updateMatrixRowVisibility);
 matrixNewOnly.addEventListener('change', updateMatrixRowVisibility);
 
-function updateMatrixNotice(batchId, controls, pairKeys, identities) {
+function updateMatrixNotice(batchId, controls, pairKeys, maps, identities) {
   const previous = previousMatrixCatalog;
   const recorded = new Set(identities.filter(Boolean));
   const current = {batchId, controlsKey: JSON.stringify(controls), pairKeys, recorded};
@@ -550,6 +566,13 @@ function updateMatrixNotice(batchId, controls, pairKeys, identities) {
   matrixShowUpdates.hidden = !matrixUpdatePair;
   matrixNewFilter.hidden = !matrixUpdatePair || notice.size === matrixRows.children.length;
   if (!sameBatch || !matrixUpdatePair) matrixNewOnly.checked = false;
+  const selectedMap = sameBatch && maps.has(matrixMap.value) ? matrixMap.value : '';
+  matrixMap.replaceChildren();
+  cell(matrixMap, 'option', 'All maps').value = '';
+  for (const map of [...maps].sort())
+    cell(matrixMap, 'option', map).value = map;
+  matrixMap.value = selectedMap;
+  matrixMapFilter.hidden = maps.size < 2;
   updateMatrixRowVisibility();
   if (added.length || notice.size !== previous?.notice.size) {
     const count = notice.size;
@@ -563,6 +586,7 @@ matrixShowUpdates.addEventListener('click', () => {
   if (!matrixUpdatePair) return;
   pendingMatrixOpen = null;
   matrixOverview.open = true;
+  revealMatrixRow(matrixUpdatePair.row);
   matrixUpdatePair.button.focus();
 });
 
@@ -591,6 +615,7 @@ matrixFolder.addEventListener('change', async () => {
         !/^[0-9a-f]+$/.test(batchId)))
       throw new Error('Invalid batch identifier in the matrix summary.');
     const pairKeys = new Set();
+    const maps = new Set();
     for (const pair of summary.pairs) {
       if (typeof pair?.map !== 'string' || !/^[a-z0-9-]+\.oramap$/.test(pair.map) ||
           !Number.isInteger(pair.seed) || pair.seed < -(2 ** 31) || pair.seed >= 2 ** 31)
@@ -599,6 +624,7 @@ matrixFolder.addEventListener('change', async () => {
       if (pairKeys.has(key))
         throw new Error('The matrix summary repeats map ' + pair.map + ' and seed ' + pair.seed + '.');
       pairKeys.add(key);
+      maps.add(pair.map.replace(/\.oramap$/, ''));
     }
     if (summary.stopAtObjectives !== undefined && typeof summary.stopAtObjectives !== 'boolean')
       throw new Error('Invalid objective-stopping setting in the matrix summary.');
@@ -681,7 +707,7 @@ matrixFolder.addEventListener('change', async () => {
       : 'This folder has no recorded pairs with both logs.';
 
     const identities = matrixPairs.map(matrixPairIdentity);
-    updateMatrixNotice(batchId, controls, pairKeys, identities);
+    updateMatrixNotice(batchId, controls, pairKeys, maps, identities);
     if (!focusedPair && !openingIdentity && !restore?.identity) return;
     const matchingPair = identity => {
       if (!identity) return null;
