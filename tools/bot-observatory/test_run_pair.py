@@ -125,7 +125,55 @@ class MapProfileTests(unittest.TestCase):
             self.assertEqual(profile.map_uid, map_uid)
 
 
+def write_test_recording(folder, run):
+    folder.mkdir()
+    data = json.dumps(run).encode("utf-8")
+    (folder / "match-test.json").write_bytes(data)
+    return run, data
+
+
 class MatrixTests(unittest.TestCase):
+    def test_match_files_ignore_only_numbered_copies_of_the_same_recording(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            original = folder / ("match-" + "a" * 32 + ".json")
+            original.touch()
+            (folder / (original.stem + " 2.json")).touch()
+            (folder / (original.stem + " 12.json")).touch()
+            find = runner["recorded_match_files"]
+            self.assertEqual(find(folder), [original])
+
+            unrelated = folder / ("match-" + "b" * 32 + " 2.json")
+            unrelated.touch()
+            self.assertEqual(len(find(folder)), 4)
+            unrelated.unlink()
+
+            second = folder / ("match-" + "b" * 32 + ".json")
+            second.touch()
+            self.assertEqual(len(find(folder)), 4)
+
+            second.unlink()
+            original.unlink()
+            (folder / (original.stem + " 12.json")).unlink()
+            self.assertEqual(find(folder), [])
+
+    def test_stopped_log_snapshot_preserves_terminal_bytes_and_marks_a_checkpoint(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "match-test.json"
+            completed = match(100, 300)
+            terminal = (json.dumps(completed, indent=4) + "\r\n").encode("utf-8")
+            path.write_bytes(terminal)
+            self.assertEqual(runner["read_stopped_match"](path, "client_exited"), (completed, terminal))
+
+            completed["observation"]["stopReason"] = "in_progress"
+            path.write_text(json.dumps(completed), encoding="utf-8")
+            observed, data = runner["read_stopped_match"](path, "wall_timeout")
+            self.assertEqual(observed["observation"]["stopReason"], "wall_timeout")
+            self.assertEqual(observed["observation"]["observedThroughTick"], 300)
+            self.assertFalse(observed["observation"]["exact"])
+            self.assertEqual(json.loads(data), observed)
+            self.assertEqual(path.read_bytes(), data)
+
     def test_matrix_saves_each_pair_and_continues_after_failure(self):
         runner_matrix = runner["run_matrix"]
         with TemporaryDirectory() as directory:
@@ -145,14 +193,16 @@ class MatrixTests(unittest.TestCase):
                     raise RuntimeError("test failure")
                 first = match(100, 300)
                 second = match(None if pair.map == "blitz.oramap" else 200, 300)
+                recordings = []
                 for interval, run in zip(args.intervals, (first, second)):
                     if pair.map == "blitz.oramap":
                         run["economy"] = {"samples": [], "jobs": []}
                     run["setup"]["mapUid"] = "a" * 40
                     folder = session / f"interval-{interval}"
-                    folder.mkdir()
-                    (folder / "match-test.json").write_text(json.dumps(run), encoding="utf-8")
-                return True, (first, second)
+                    recordings.append(write_test_recording(folder, run))
+                    if interval == 2 and pair.map == "warwind.oramap":
+                        (folder / "match-test 2.json").write_text("copy added by folder sync", encoding="utf-8")
+                return True, recordings
 
             output = io.StringIO()
             with patch.dict(runner_matrix.__globals__, {"run_session": run_case}), \
@@ -175,7 +225,11 @@ class MatrixTests(unittest.TestCase):
             self.assertIsNone(no_attack["runs"][1]["firstAttackMs"])
             self.assertEqual([entry["seed"] for entry in (first, second)], [42, 43])
             self.assertEqual(first["commonFollowUpMs"], 2000)
-            self.assertTrue((manifest.parent / first["runs"][0]["log"]).is_file())
+            for record in first["runs"]:
+                source = manifest.parents[1] / f"{first['directory']}/interval-{record['interval']}/match-test.json"
+                exported = (manifest.parent / record["log"]).read_bytes()
+                self.assertEqual(exported, source.read_bytes())
+                self.assertEqual(record["sha256"], hashlib.sha256(exported).hexdigest())
 
 
     def test_matrix_retries_a_recorded_timeout_and_keeps_the_first_attempt(self):
@@ -195,12 +249,12 @@ class MatrixTests(unittest.TestCase):
                 second = match(200, 290 if pair.timeout == 120 else 300)
                 if pair.timeout == 120:
                     second["observation"]["stopReason"] = "wall_timeout"
+                recordings = []
                 for interval, run in zip(args.intervals, (first, second)):
                     run["setup"]["mapUid"] = "a" * 40
                     folder = session / f"interval-{interval}"
-                    folder.mkdir()
-                    (folder / "match-test.json").write_text(json.dumps(run), encoding="utf-8")
-                return pair.timeout == 200, (first, second)
+                    recordings.append(write_test_recording(folder, run))
+                return pair.timeout == 200, recordings
 
             with patch.dict(runner_matrix.__globals__, {"run_session": run_case}), redirect_stdout(io.StringIO()):
                 self.assertEqual(runner_matrix(args), 0)
@@ -238,15 +292,15 @@ class MatrixTests(unittest.TestCase):
                 a, b = match(100, 300), match(200, 290)
                 b["observation"].update(stopReason="wall_timeout", exact=False)
                 a["observation"]["exact"] = True
+                recordings = []
                 for interval, run in zip(pair.intervals, (a, b)):
                     run["version"] = 1
                     run["setup"].update(mapUid="a" * 40, seed=42, botTickInterval=interval,
                                         botRandomSeed=-43, opponent="normal/russia/2")
                     run["observation"]["tickLimit"] = 300
                     folder = session / f"interval-{interval}"
-                    folder.mkdir()
-                    (folder / "match-test.json").write_text(json.dumps(run), encoding="utf-8")
-                return False, (a, b)
+                    recordings.append(write_test_recording(folder, run))
+                return False, recordings
 
             with patch.dict(runner_matrix.__globals__, {"run_session": run_case}), \
                     redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
