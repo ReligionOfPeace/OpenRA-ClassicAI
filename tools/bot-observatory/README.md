@@ -237,8 +237,9 @@ declared checksums and both log files, the viewer announces their availability
 even with no pair selected. New matrix exports carry a batch identifier that
 a retry inherits, so fresh runs with identical settings stay separate.
 For older exports the viewer matches shared recordings or pending batch
-settings and map/seed pairs. Open a pair to verify its logs. When the new
-manifest contains the selected attempt with the same verified log hashes,
+settings and map/seed pairs. Use **Go to new pair** to focus its **Open pair**
+button while keeping the current comparison. Open a pair to verify its logs.
+When the new manifest contains the selected attempt with the same verified log hashes,
 both clocks keep their positions. **Back to Batch results** returns to the
 cutoff that opened the comparison when that control is available. If the attempt is missing from the
 new folder or its logs fail verification, the previous comparison stays

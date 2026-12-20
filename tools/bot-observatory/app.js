@@ -184,6 +184,7 @@ const matrixPicker = document.querySelector('#matrix-picker');
 const matrixPair = document.querySelector('#matrix-pair');
 const matrixStatus = document.querySelector('#matrix-status');
 const matrixUpdates = document.querySelector('#matrix-updates');
+const matrixShowUpdates = document.querySelector('#matrix-show-updates');
 const matrixOverview = document.querySelector('#matrix-overview');
 const matrixSummary = document.querySelector('#matrix-summary');
 const matrixContext = document.querySelector('#matrix-context');
@@ -197,6 +198,7 @@ let matrixImportVersion = 0;
 let matrixVersion = 0;
 let matrixPairs = [];
 let previousMatrixCatalog = null;
+let matrixUpdatePair = null;
 let activeMatrixPair = null;
 let pendingMatrixRestore = null;
 let pendingMatrixOpen = null;
@@ -514,21 +516,30 @@ function updateMatrixNotice(batchId, controls, pairKeys, identities) {
   const previous = previousMatrixCatalog;
   const recorded = new Set(identities.filter(Boolean));
   const current = {batchId, controlsKey: JSON.stringify(controls), pairKeys, recorded};
-  if (!previous || !sameMatrixBatch(previous, current)) {
-    previousMatrixCatalog = {...current, seen: new Set(recorded)};
-    matrixUpdates.textContent = '';
-    return;
-  }
-
-  const seen = previous.seen;
-  const added = [...recorded].filter(identity => !seen.has(identity)).length;
+  const sameBatch = previous && sameMatrixBatch(previous, current);
+  const seen = sameBatch ? previous.seen : new Set(recorded);
+  const added = [...recorded].filter(identity => !seen.has(identity));
+  const priorNotice = sameBatch ? previous.notice : [];
+  const notice = new Set(added.length ? added : [...priorNotice].filter(identity => recorded.has(identity)));
   for (const identity of recorded) seen.add(identity);
-  previousMatrixCatalog = {...current, seen};
-  if (added)
-    matrixUpdates.textContent = added + ' new recorded ' + (added === 1 ? 'pair' : 'pairs') + ' available.';
-  else if ([...previous.recorded].some(identity => !recorded.has(identity)))
-    matrixUpdates.textContent = '';
+  previousMatrixCatalog = {...current, seen, notice};
+
+  matrixUpdatePair = matrixPairs[identities.findIndex(identity => notice.has(identity))] ?? null;
+  matrixShowUpdates.hidden = !matrixUpdatePair;
+  if (added.length || notice.size !== previous?.notice.size) {
+    const count = notice.size;
+    matrixUpdates.textContent = count
+      ? count + ' new recorded ' + (count === 1 ? 'pair' : 'pairs') + ' available.' : '';
+    matrixShowUpdates.textContent = count === 1 ? 'Go to new pair' : 'Go to first new pair';
+  }
 }
+
+matrixShowUpdates.addEventListener('click', () => {
+  if (!matrixUpdatePair) return;
+  pendingMatrixOpen = null;
+  matrixOverview.open = true;
+  matrixUpdatePair.button.focus();
+});
 
 matrixFolder.addEventListener('click', () => {
   // Let the same directory be selected again after its manifest updates.
