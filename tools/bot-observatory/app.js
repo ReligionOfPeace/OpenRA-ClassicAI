@@ -185,6 +185,8 @@ const matrixPair = document.querySelector('#matrix-pair');
 const matrixStatus = document.querySelector('#matrix-status');
 const matrixUpdates = document.querySelector('#matrix-updates');
 const matrixShowUpdates = document.querySelector('#matrix-show-updates');
+const matrixNewFilter = document.querySelector('#matrix-new-filter');
+const matrixNewOnly = document.querySelector('#matrix-new-only');
 const matrixOverview = document.querySelector('#matrix-overview');
 const matrixSummary = document.querySelector('#matrix-summary');
 const matrixContext = document.querySelector('#matrix-context');
@@ -377,6 +379,10 @@ for (const button of matrixReturnButtons) {
   button.addEventListener('click', () => {
     matrixOverview.open = true;
     const pair = activeMatrixPair;
+    if (pair?.row.hidden) {
+      matrixNewOnly.checked = false;
+      updateMatrixRowVisibility();
+    }
     (pair?.cutoffs[matrixCutoffOrigin] ?? pair?.button ?? matrixSummary).focus();
   });
 }
@@ -421,7 +427,7 @@ function renderBatchRow(entry, map, available, attempt) {
   const productionCell = cell(row, 'td', productionCutoff
     ? productionCutoff + (entry.status === 'incomplete' ? ' (provisional)' : '')
     : productionMs === null ? 'Unavailable' : '—');
-  return {statusCell, combatCell, productionCell,
+  return {element: row, mapCell, statusCell, combatCell, productionCell,
     hasCombatCutoff: Boolean(cutoff), hasProductionCutoff: Boolean(productionCutoff)};
 }
 
@@ -446,7 +452,7 @@ function addMatrixPair(entry, map, attempt, files, controls) {
   button.className = 'matrix-open-pair';
   button.dataset.matrixPair = value;
   button.setAttribute('aria-label', 'Open pair · ' + label);
-  const pair = {entry, files: pairFiles, controls, map, attempt, button, value, cutoffs: {}};
+  const pair = {entry, files: pairFiles, controls, map, attempt, button, value, row: row.element, mapCell: row.mapCell, cutoffs: {}};
   matrixPairs.push(pair);
   button.addEventListener('click', () => openMatrixPair(pair));
 
@@ -512,6 +518,13 @@ function sameMatrixBatch(previous, current) {
     [...current.pairKeys].every(key => previous.pairKeys.has(key));
 }
 
+function updateMatrixRowVisibility() {
+  for (const row of matrixRows.children)
+    row.hidden = matrixNewOnly.checked && row.dataset.newRecording !== 'true';
+}
+
+matrixNewOnly.addEventListener('change', updateMatrixRowVisibility);
+
 function updateMatrixNotice(batchId, controls, pairKeys, identities) {
   const previous = previousMatrixCatalog;
   const recorded = new Set(identities.filter(Boolean));
@@ -524,8 +537,20 @@ function updateMatrixNotice(batchId, controls, pairKeys, identities) {
   for (const identity of recorded) seen.add(identity);
   previousMatrixCatalog = {...current, seen, notice};
 
-  matrixUpdatePair = matrixPairs[identities.findIndex(identity => notice.has(identity))] ?? null;
+  matrixUpdatePair = null;
+  const unmarked = new Set(notice);
+  for (const [index, pair] of matrixPairs.entries()) {
+    // An archived alias can share the same recording. Mark the first row for that identity.
+    if (!unmarked.delete(identities[index])) continue;
+    pair.row.dataset.newRecording = 'true';
+    cell(pair.mapCell, 'small', 'New recording').className = 'matrix-new-recording';
+    pair.button.setAttribute('aria-description', 'New recording');
+    matrixUpdatePair ??= pair;
+  }
   matrixShowUpdates.hidden = !matrixUpdatePair;
+  matrixNewFilter.hidden = !matrixUpdatePair || notice.size === matrixRows.children.length;
+  if (!sameBatch || !matrixUpdatePair) matrixNewOnly.checked = false;
+  updateMatrixRowVisibility();
   if (added.length || notice.size !== previous?.notice.size) {
     const count = notice.size;
     matrixUpdates.textContent = count
@@ -665,7 +690,9 @@ matrixFolder.addEventListener('change', async () => {
     };
     if (focusedPair) {
       const replacement = matchingPair(focusIdentity);
-      (replacement?.cutoffs[focus.matrixCutoff] ?? replacement?.button ?? matrixSummary).focus();
+      const target = replacement && !replacement.row.hidden
+        ? replacement.cutoffs[focus.matrixCutoff] ?? replacement.button : matrixSummary;
+      target.focus();
     }
     const openPair = matchingPair(openingIdentity);
     if (openPair) {
