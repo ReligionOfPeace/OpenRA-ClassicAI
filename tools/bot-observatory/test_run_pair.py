@@ -10,7 +10,7 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 runner = runpy.run_path(Path(__file__).with_name("run-pair.py"))
 print_comparison = runner["print_comparison"]
@@ -197,6 +197,32 @@ class MatrixTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, f"match-test.json: .*{message}"):
                         runner["read_stopped_match"](path, "wall_timeout", 300)
                     self.assertEqual(path.read_bytes(), raw)
+
+    def test_invalid_checkpoint_does_not_mask_a_user_interrupt(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = Namespace(benchmark=False, content=root, engine=root, seed=42, max_ticks=300,
+                             isolate_bot_random=False, stop_at_objectives=False, checkpoint_ticks=None,
+                             dotnet="dotnet", platform=None, timeout=1)
+            profile = runner["MatchProfile"]("", "blitz.oramap", "normal/russia/2")
+            process = MagicMock()
+            process.wait.side_effect = [KeyboardInterrupt, 0]
+            process.poll.return_value = None
+            checkpoint = root / "interval-2/match-test.json"
+
+            def open_engine(*unused_args, **unused_kwargs):
+                checkpoint.write_bytes(b'{"version": 1')
+                process.__enter__.return_value = process
+                return process
+
+            with patch("subprocess.Popen", side_effect=open_engine) as spawn, \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(KeyboardInterrupt):
+                    runner["run_match"](args, root, 2, profile)
+            spawn.assert_called_once()
+            process.terminate.assert_called_once()
+            self.assertIn("Could not finalize interrupted checkpoint", errors.getvalue())
+            self.assertEqual(checkpoint.read_bytes(), b'{"version": 1')
 
     def test_failed_publication_leaves_no_final_logs_and_preserves_the_archive(self):
         export = runner["export_matrix_pair"]

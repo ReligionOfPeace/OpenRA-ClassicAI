@@ -223,10 +223,15 @@ def run_match(args, session, interval, profile):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-            files = recorded_match_files(run)
-            if len(files) == 1:
-                path = files[0]
-                match, data = read_stopped_match(path, interrupted, args.max_ticks or None)
+            try:
+                files = recorded_match_files(run)
+                if len(files) == 1:
+                    path = files[0]
+                    match, data = read_stopped_match(path, interrupted, args.max_ticks or None)
+            except (OSError, ValueError) as error:
+                if interrupted != "interrupted":
+                    raise
+                print(f"Could not finalize interrupted checkpoint in {run}: {error}", file=sys.stderr)
 
     if len(files) != 1:
         raise RuntimeError(f"Expected one match log (OpenRA exit {process.returncode}). See {log_file}.")
