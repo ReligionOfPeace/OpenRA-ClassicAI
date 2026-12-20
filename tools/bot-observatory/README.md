@@ -214,6 +214,9 @@ investigation. The runner writes each pair into its own directory under a fresh 
 folder. The `viewer` subfolder contains only the comparison summary and
 match logs. Its `summary.json` updates after every pair and records the build
 hashes, run endpoints, first attack times, shared cutoff, and log locations.
+If a recording is malformed or its endpoint conflicts with the requested tick
+limit, the runner reports the source path and marks the affected pair as
+failed. Other pairs continue recording.
 In the browser viewer, choose the `viewer` subfolder and select a recorded pair
 to open both logs together. Expand **Batch results** and use **Open pair**
 to load an available attempt directly from its row. The row button marks

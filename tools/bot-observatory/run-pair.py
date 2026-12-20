@@ -109,23 +109,61 @@ def recorded_match_files(directory):
     return files
 
 
-def read_stopped_match(path, reason):
+def validate_match_endpoint(match, expected_limit):
+    setup, observation = match["setup"], match["observation"]
+    end = observation.get("observedThroughTick")
+    timestep = setup.get("timestepMs")
+    if (type(end) is not int or end < 0 or type(timestep) is not int or timestep < 1 or
+            any(event["tick"] > end for event in match["events"])):
+        raise ValueError("Invalid match timestep, milestone, or observation tick.")
+    reason = observation.get("stopReason")
+    exact = observation.get("exact")
+    if not isinstance(reason, str) or reason not in PLANNED_STOPS | INTERRUPTED_STOPS or type(exact) is not bool:
+        raise ValueError("Invalid observation stop reason or precision.")
+    if reason == "objectives_resolved" and setup.get("stopAtObjectives") is not True:
+        raise ValueError("Objective endpoint requires objective stopping to be enabled.")
+    if reason in PLANNED_STOPS and not exact:
+        raise ValueError("Completed match endpoint is not exact.")
+    if (observation.get("tickLimit") != expected_limit or
+            (expected_limit is not None and end > expected_limit) or
+            (reason == "tick_limit" and end != expected_limit)):
+        raise ValueError("The endpoint is inconsistent with the configured tick limit.")
+
+
+def validate_match_events(events):
+    if not isinstance(events, list) or any(
+            not isinstance(event, dict) or not isinstance(event.get("type"), str) or
+            type(event.get("tick")) is not int or event["tick"] < 0 for event in events):
+        raise ValueError("Invalid match milestones.")
+
+
+def read_stopped_match(path, reason, expected_limit):
     data = path.read_bytes()
-    match = json.loads(data)
-    observation = match.get("observation", {})
-    if observation.get("stopReason") not in (None, "in_progress"):
-        return match, data
-    last_event = max((event["tick"] for event in match["events"]), default=0)
-    match["observation"] = {
-        **observation,
-        "observedThroughTick": observation.get("observedThroughTick", last_event),
-        "stopReason": reason,
-        "exact": False,
-    }
-    temp = path.with_suffix(".runner-tmp")
-    data = (json.dumps(match, indent=2, ensure_ascii=False) + "\n").replace("\n", os.linesep).encode("utf-8")
-    temp.write_bytes(data)
-    temp.replace(path)
+    try:
+        match = json.loads(data)
+        if not isinstance(match, dict) or match.get("version") != 1 or not isinstance(match.get("setup"), dict):
+            raise ValueError("Expected version 1 match data with a setup object.")
+        validate_match_events(match.get("events"))
+        observation = match.get("observation", {})
+        if not isinstance(observation, dict):
+            raise ValueError("Invalid match observation.")
+        needs_stop_reason = observation.get("stopReason") in (None, "in_progress")
+        if needs_stop_reason:
+            last_event = max((event["tick"] for event in match["events"]), default=0)
+            match["observation"] = {
+                **observation,
+                "observedThroughTick": observation.get("observedThroughTick", last_event),
+                "stopReason": reason,
+                "exact": False,
+            }
+        validate_match_endpoint(match, expected_limit)
+    except ValueError as error:
+        raise ValueError(f"Invalid match recording in {path}: {error}") from error
+    if needs_stop_reason:
+        temp = path.with_suffix(".runner-tmp")
+        data = (json.dumps(match, indent=2, ensure_ascii=False) + "\n").replace("\n", os.linesep).encode("utf-8")
+        temp.write_bytes(data)
+        temp.replace(path)
     return match, data
 
 
@@ -188,25 +226,24 @@ def run_match(args, session, interval, profile):
             files = recorded_match_files(run)
             if len(files) == 1:
                 path = files[0]
-                match, data = read_stopped_match(path, interrupted)
+                match, data = read_stopped_match(path, interrupted, args.max_ticks or None)
 
     if len(files) != 1:
         raise RuntimeError(f"Expected one match log (OpenRA exit {process.returncode}). See {log_file}.")
     if interrupted == "client_exited" and process.returncode != 0:
         raise RuntimeError(f"OpenRA exited with status {process.returncode}. See {log_file}.")
     setup = match["setup"]
-    actual = (setup["seed"], setup.get("localSeed"), setup.get("botRandomSeed"), setup["botTickInterval"],
-              setup["spawn"], setup["botType"], setup["difficulty"], setup["opponent"],
+    actual = (setup.get("seed"), setup.get("localSeed"), setup.get("botRandomSeed"), setup.get("botTickInterval"),
+              setup.get("spawn"), setup.get("botType"), setup.get("difficulty"), setup.get("opponent"),
               setup.get("stopAtObjectives", False))
     bot_seed = ~args.seed if isolate_bot_random else None
     expected = (args.seed, ~args.seed, bot_seed, interval, "1", args.bot, args.difficulty,
                 profile.opponent, args.stop_at_objectives)
     if (type(setup.get("stopAtObjectives", False)) is not bool or actual != expected or
+            not isinstance(setup.get("mapUid"), str) or
             (profile.map_uid is not None and setup["mapUid"] != profile.map_uid)):
         raise RuntimeError(f"Unexpected match settings in {path}.")
     observation = match["observation"]
-    if observation["stopReason"] == "objectives_resolved" and not args.stop_at_objectives:
-        raise RuntimeError(f"Unexpected objective endpoint in {path}.")
     if args.benchmark and observation["stopReason"] == "tick_limit":
         check_wave_schedule(log_file, args.max_ticks, profile.wave_ticks)
     print(f"Interval {interval} stopped at tick {observation['observedThroughTick']} "
@@ -388,7 +425,11 @@ def run_session(args, session):
     recordings = tuple(run_match(args, session, interval, profile) for interval in args.intervals)
     matches = [match for match, _ in recordings]
     benchmark_limit = args.max_ticks if args.benchmark else None
-    return print_comparison(*matches, benchmark_limit), recordings
+    try:
+        passed = print_comparison(*matches, benchmark_limit)
+    except (AttributeError, IndexError, KeyError, TypeError) as error:
+        raise ValueError(f"Invalid comparison data in {session}: {error}") from error
+    return passed, recordings
 
 
 def read_matrix_log_bytes(viewer, record):
@@ -489,19 +530,8 @@ def verify_matrix_pair(viewer, summary, pair, include_production=False):
         if (type(setup.get("stopAtObjectives", False)) is not bool or actual != expected or
                 observation != record["observation"]):
             raise ValueError("Match setup or endpoint differs from the matrix summary.")
-        end = observation["observedThroughTick"]
-        timestep = setup["timestepMs"]
-        if (type(end) is not int or end < 0 or type(timestep) is not int or timestep < 1 or
-                any(type(event["tick"]) is not int or not 0 <= event["tick"] <= end for event in match["events"])):
-            raise ValueError("Invalid match timestep, milestone, or observation tick.")
-        reason = observation["stopReason"]
-        if reason == "objectives_resolved" and setup.get("stopAtObjectives") is not True:
-            raise ValueError("Objective endpoint requires objective stopping to be enabled.")
-        if reason in PLANNED_STOPS and observation["exact"] is not True:
-            raise ValueError("Completed match endpoint is not exact.")
-        if ((expected_limit is not None and end > expected_limit) or
-                (reason == "tick_limit" and end != expected_limit)):
-            raise ValueError("The endpoint is inconsistent with the configured tick limit.")
+        validate_match_events(match.get("events"))
+        validate_match_endpoint(match, expected_limit)
 
     benchmark_limit = expected_limit if opponent == "observatory-fixed" else None
     expected_status = "completed" if pair_completed(matches, benchmark_limit) else "incomplete"

@@ -161,18 +161,42 @@ class MatrixTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "match-test.json"
             completed = match(100, 300)
+            completed["version"] = 1
+            completed["observation"].update(exact=True, tickLimit=300)
             terminal = (json.dumps(completed, indent=4) + "\r\n").encode("utf-8")
             path.write_bytes(terminal)
-            self.assertEqual(runner["read_stopped_match"](path, "client_exited"), (completed, terminal))
+            self.assertEqual(runner["read_stopped_match"](path, "client_exited", 300), (completed, terminal))
 
             completed["observation"]["stopReason"] = "in_progress"
             path.write_text(json.dumps(completed), encoding="utf-8")
-            observed, data = runner["read_stopped_match"](path, "wall_timeout")
+            observed, data = runner["read_stopped_match"](path, "wall_timeout", 300)
             self.assertEqual(observed["observation"]["stopReason"], "wall_timeout")
             self.assertEqual(observed["observation"]["observedThroughTick"], 300)
             self.assertFalse(observed["observation"]["exact"])
             self.assertEqual(json.loads(data), observed)
             self.assertEqual(path.read_bytes(), data)
+
+    def test_invalid_recordings_are_reported_without_rewriting_the_source(self):
+        complete = match(100, 300)
+        complete["version"] = 1
+        complete["observation"].update(exact=True, tickLimit=300)
+        cases = (
+            (b'{"version":1}', "setup object"),
+            (b'{"version":1', "Expecting"),
+            (json.dumps({**complete, "events": ["attack"]}).encode(), "Invalid match milestones"),
+            (json.dumps({**complete, "observation": {"stopReason": "in_progress",
+                                                     "observedThroughTick": -1}}).encode(), "observation tick"),
+            (json.dumps({**complete, "observation": {**complete["observation"], "exact": False}}).encode(),
+             "endpoint is not exact"),
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "match-test.json"
+            for raw, message in cases:
+                with self.subTest(message=message):
+                    path.write_bytes(raw)
+                    with self.assertRaisesRegex(ValueError, f"match-test.json: .*{message}"):
+                        runner["read_stopped_match"](path, "wall_timeout", 300)
+                    self.assertEqual(path.read_bytes(), raw)
 
     def test_matrix_saves_each_pair_and_continues_after_failure(self):
         runner_matrix = runner["run_matrix"]
