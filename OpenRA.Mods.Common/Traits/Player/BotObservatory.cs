@@ -15,6 +15,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 using OpenRA.Mods.Common.Scripting;
 using OpenRA.Primitives;
 using OpenRA.Traits;
@@ -30,6 +31,7 @@ namespace OpenRA.Mods.Common.Traits
 
 	public sealed class BotObservatory : INotifyBuildingPlaced, INotifyOtherProduction, INotifyDamage, INotifyAppliedDamage, INotifyKilled, INotifyActorDisposing
 	{
+		static readonly int[] TerminalCheckpointRetryDelaysMs = [50, 100, 200, 400];
 		static readonly JsonSerializerOptions JsonOptions = new()
 		{
 			WriteIndented = true,
@@ -165,7 +167,8 @@ namespace OpenRA.Mods.Common.Traits
 			world.GameOver -= GameOver;
 			Game.OnQuit -= OnQuit;
 			Save(reason);
-			Log.Write("debug", $"Bot Observatory wrote {checkpointsWritten} checkpoints through tick {observation.ObservedThroughTick} ({reason}).");
+			if (!exportFailed)
+				Log.Write("debug", $"Bot Observatory wrote {checkpointsWritten} checkpoints through tick {observation.ObservedThroughTick} ({reason}).");
 			if (autoStop)
 				Game.Exit();
 		}
@@ -416,18 +419,64 @@ namespace OpenRA.Mods.Common.Traits
 				var ledger = resources == null ? null : new EconomyTrace(BotProductionTrace.SampleInterval, economy, production);
 				var data = new MatchLog(1, $"{bot.BotType} · spawn {setup.Spawn} · interval {setup.BotTickInterval}", setup, events, observation, ledger,
 					new SquadTimeline(squads, squadDecisions), new CombatTimeline(combatEvents));
-				var temporaryPath = path + ".tmp";
-				using (var stream = File.Create(temporaryPath))
-					JsonSerializer.Serialize(stream, data, JsonOptions);
-
-				File.Move(temporaryPath, path, true);
+				WriteCheckpoint(data);
 				checkpointsWritten++;
+			}
+			catch (IOException e) when (reason == "in_progress" && IsCheckpointFileContention(e))
+			{
+				// Continue recording and let the next scheduled checkpoint include the intervening events.
+				Log.Write("debug", $"Bot Observatory skipped a held checkpoint at tick {world.WorldTick} ({e.Message}).");
 			}
 			catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
 			{
 				exportFailed = true;
 				Log.Write("debug", $"Bot Observatory could not write {path} ({e.Message}).");
 			}
+		}
+
+		void WriteCheckpoint(MatchLog data)
+		{
+			var temporaryPath = path + ".tmp";
+			if (data.Observation.StopReason != "in_progress")
+			{
+				// There is no later simulation tick on which to save the terminal snapshot.
+				foreach (var delay in TerminalCheckpointRetryDelaysMs)
+				{
+					try
+					{
+						WriteOnce();
+						return;
+					}
+					catch (IOException e) when (IsCheckpointFileContention(e))
+					{
+						Log.Write("debug", $"Bot Observatory will retry a held terminal checkpoint in {delay} ms ({e.Message}).");
+						Thread.Sleep(delay);
+					}
+				}
+			}
+
+			WriteOnce();
+
+			void WriteOnce()
+			{
+				using (var stream = File.Create(temporaryPath))
+					JsonSerializer.Serialize(stream, data, JsonOptions);
+
+				File.Move(temporaryPath, path, true);
+			}
+		}
+
+		internal static bool IsCheckpointFileContention(IOException error)
+		{
+			if (OperatingSystem.IsWindows())
+			{
+				// HRESULT_FROM_WIN32 for ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
+				return error.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021);
+			}
+
+			// Unix .NET file I/O exposes the native EBUSY or EWOULDBLOCK number.
+			var wouldBlock = OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD() ? 35 : 11;
+			return error.HResult == 16 || error.HResult == wouldBlock;
 		}
 
 		sealed record MatchLog(int Version, string Label, MatchSetup Setup, List<Milestone> Events, Observation Observation,

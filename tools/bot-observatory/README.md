@@ -220,6 +220,10 @@ failed. Other pairs continue recording. Both captured files are staged before
 either final filename appears. The summary references the new files only
 after both have been published. A failed publication leaves an earlier retry
 archive available if one was already published.
+If a running game cannot write a checkpoint because a file is temporarily
+held, it keeps recording and tries again at the next scheduled checkpoint
+or milestone. At the final simulation tick, the game briefly retries the
+same snapshot so it can retain the exact endpoint.
 The runner briefly retries a busy or shared file while writing a temporary
 checkpoint, summary, or log and while promoting it into place. Each staged
 write starts from the full captured payload. A failed checkpoint or summary
