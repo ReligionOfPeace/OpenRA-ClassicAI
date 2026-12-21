@@ -1199,10 +1199,11 @@ def main(argv=None):
         print("All source pairs are complete and verified.")
         return 0
     args.output.mkdir(parents=True, exist_ok=True)
-    if retry_inputs is not None:
-        return run_matrix(args, *retry_inputs)
-    if args.seeds or args.maps:
-        return run_matrix(args)
+    if retry_inputs is not None or args.seeds or args.maps:
+        try:
+            return run_matrix(args, *(retry_inputs or ()))
+        except OSError as error:
+            parser.exit(1, f"Matrix stopped while accessing files: {error}\n")
     session = Path(tempfile.mkdtemp(prefix=f"seed-{args.seed}-", dir=args.output.resolve()))
     try:
         passed, _ = run_session(args, session)
