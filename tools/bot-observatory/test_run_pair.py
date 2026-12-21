@@ -417,6 +417,44 @@ class MatrixTests(unittest.TestCase):
                 self.assertEqual((viewer / record["log"]).read_bytes(), data)
                 self.assertEqual(record["sha256"], hashlib.sha256(data).hexdigest())
 
+    def test_pair_rollback_retries_a_temporarily_held_promoted_log(self):
+        export = runner["export_matrix_pair"]
+        run = match(100, 300)
+        run["setup"]["mapUid"] = "a" * 40
+        data = json.dumps(run).encode()
+        original_replace = Path.replace
+        original_unlink = Path.unlink
+        failure = PermissionError(errno.EACCES, "publication denied")
+        cleanup_attempts = []
+
+        with TemporaryDirectory() as directory:
+            viewer = Path(directory)
+            pair_directory = viewer / "pair-001"
+            first_log = pair_directory / "interval-2.json"
+
+            def fail_second_promotion(path, destination):
+                if path.name == "interval-4.json":
+                    raise failure
+                return original_replace(path, destination)
+
+            def hold_promoted_log(path, *args, **options):
+                if path == first_log:
+                    self.assertEqual(path.read_bytes(), data)
+                    cleanup_attempts.append(path)
+                    if len(cleanup_attempts) <= 2:
+                        raise OSError(errno.EBUSY, "promoted log temporarily busy")
+                return original_unlink(path, *args, **options)
+
+            with patch.object(Path, "replace", fail_second_promotion), \
+                    patch.object(Path, "unlink", hold_promoted_log), patch("time.sleep") as sleep:
+                with self.assertRaises(OSError) as raised:
+                    export(viewer, "pair-001", (2, 4), [(run, data)] * 2, True)
+
+            self.assertIs(raised.exception, failure)
+            self.assertEqual(len(cleanup_attempts), 3)
+            self.assertEqual(sleep.call_count, 2)
+            self.assertEqual(list(pair_directory.iterdir()), [])
+
     def test_matrix_saves_each_pair_and_continues_after_failure(self):
         runner_matrix = runner["run_matrix"]
         with TemporaryDirectory() as directory:

@@ -961,7 +961,8 @@ def export_matrix_pair(viewer, directory, intervals, recordings, passed):
             for name, _ in files:
                 # A signal can arrive just after the rename returns.
                 if not (staging / name).exists():
-                    (pair_directory / name).unlink(missing_ok=True)
+                    destination = pair_directory / name
+                    retry_file_contention(lambda: destination.unlink(missing_ok=True))
             raise
     return {"status": "completed" if passed else "incomplete", "commonFollowUpMs": cutoff,
             "commonProductionMs": production, "runs": records}

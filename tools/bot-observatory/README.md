@@ -224,7 +224,8 @@ The runner briefly retries a busy or shared file while writing a temporary
 checkpoint, summary, or log and while promoting it into place. Each staged
 write starts from the full captured payload. The previous publication stays
 readable until promotion succeeds. The runner also retries a busy recording
-or archive read before validating the bytes. If the hold persists, the existing
+or archive read before validating the bytes, and retries removing a newly
+promoted log when publication of its pair fails. If the hold persists, the existing
 failure and resume behavior applies. A failed checkpoint or summary write
 keeps the previous file and removes the temporary copy.
 If a summary update still fails, the command reports the file error. Use
