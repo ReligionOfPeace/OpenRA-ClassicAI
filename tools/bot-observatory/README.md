@@ -312,6 +312,8 @@ Point the runner at a saved matrix's viewer folder to create a fresh batch
 containing only unfinished pairs. The retry keeps the source map and seed
 combinations, recorded bot style, bot intervals, difficulty, opponent, random stream,
 and tick limit.
+The viewer labels the resumed pair **Retry**, including when the source
+contains only a failure diagnostic and has no pair to archive.
 The source wall-clock limit and platform are used by default. Pass
 `--timeout` to give slow matches more time.
 

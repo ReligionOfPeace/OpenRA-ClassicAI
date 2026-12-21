@@ -626,8 +626,8 @@ test('a timeout before the first checkpoint retains a diagnostic and announces i
   const recorded = {...pending, status: 'completed', runs: [record('a.json', a), record('b.json', b)],
     commonFollowUpMs: 28000, commonProductionMs: 100000};
 
-  async function refresh(entry, files = []) {
-    folder.files = [matrixFile('summary.json', {version: 1, pairs: [entry]}), ...files];
+  async function refresh(entry, files = [], source = {}) {
+    folder.files = [matrixFile('summary.json', {version: 1, pairs: [entry], ...source}), ...files];
     await folder.listeners.get('change')();
   }
 
@@ -652,6 +652,14 @@ test('a timeout before the first checkpoint retains a diagnostic and announces i
   await cutoff.listeners.get('click')();
   assert.match(ui.byId('matrix-status').contents, /Retry.*Log checksums verified/);
   assert.equal(ui.byId('economy-position').value, '100.00');
+
+  const resumed = {...recorded};
+  delete resumed.firstAttempt;
+  await refresh(resumed, [matrixFile('a.json', a), matrixFile('b.json', b)],
+    {retryOfSha256: 'b'.repeat(64)});
+  assert.equal(rows().length, 1);
+  assert.match(rows()[0].children[0].contents, /Retry/);
+  assert.match(ui.byId('matrix-status').contents, /Retry.*Log checksums verified/);
 });
 
 test('related batches announce newly recorded pairs without a selection', async () => {

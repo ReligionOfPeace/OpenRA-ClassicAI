@@ -640,7 +640,8 @@ matrixFolder.addEventListener('change', async () => {
       throw new Error('Expected a version 1 matrix summary.');
     if (!summary.pairs.length)
       throw new Error('The matrix summary has no map and seed pairs.');
-    const {batchId} = summary;
+    const {batchId, retryOfSha256} = summary;
+    const resumedMatrix = typeof retryOfSha256 === 'string' && /^[0-9a-f]{64}$/.test(retryOfSha256);
     if (batchId !== undefined && (typeof batchId !== 'string' || batchId.length !== 32 ||
         !/^[0-9a-f]+$/.test(batchId)))
       throw new Error('Invalid batch identifier in the matrix summary.');
@@ -723,7 +724,7 @@ matrixFolder.addEventListener('change', async () => {
         add({status: 'failed', seed: entry.seed, error: entry.firstAttempt.error}, 'First attempt');
       if (!archivedFallback || entry.status !== 'incomplete') {
         const attempt = retryFailed && entry.status === 'incomplete' ? 'First attempt'
-          : source || first || firstFailed || earlier.length ? 'Retry' : '';
+          : source || first || firstFailed || earlier.length || resumedMatrix ? 'Retry' : '';
         add(entry, attempt);
       }
     }
