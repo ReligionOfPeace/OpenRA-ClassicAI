@@ -222,12 +222,12 @@ after both have been published. A failed publication leaves an earlier retry
 archive available if one was already published.
 The runner briefly retries a busy or shared file while writing a temporary
 checkpoint, summary, or log and while promoting it into place. Each staged
-write starts from the full captured payload. The previous publication stays
-readable until promotion succeeds. The runner also retries a busy recording
-or archive read before validating the bytes, and retries removing a newly
-promoted log when publication of its pair fails. If the hold persists, the existing
-failure and resume behavior applies. A failed checkpoint or summary write
-keeps the previous file and removes the temporary copy.
+write starts from the full captured payload. A failed checkpoint or summary
+write keeps the previous file in place and removes the temporary copy.
+The runner also retries busy recording and archive reads before validation,
+and retries removing a newly promoted log when publication of its pair fails.
+If the log remains held, the runner reports its path. The published summary
+omits the logs left behind by that failed publication.
 If a summary update still fails, the command reports the file error. Use
 `--retry-matrix` with the last readable viewer folder to resume.
 An interruption stops the batch even if its last checkpoint cannot be read.

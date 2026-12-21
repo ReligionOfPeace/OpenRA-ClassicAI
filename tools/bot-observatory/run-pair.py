@@ -962,7 +962,10 @@ def export_matrix_pair(viewer, directory, intervals, recordings, passed):
                 # A signal can arrive just after the rename returns.
                 if not (staging / name).exists():
                     destination = pair_directory / name
-                    retry_file_contention(lambda: destination.unlink(missing_ok=True))
+                    try:
+                        retry_file_contention(lambda: destination.unlink(missing_ok=True))
+                    except OSError as error:
+                        print(f"Could not remove unpublished log {destination}: {error}", file=sys.stderr, flush=True)
             raise
     return {"status": "completed" if passed else "incomplete", "commonFollowUpMs": cutoff,
             "commonProductionMs": production, "runs": records}
