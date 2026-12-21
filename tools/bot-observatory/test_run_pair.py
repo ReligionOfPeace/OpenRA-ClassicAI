@@ -9,6 +9,7 @@ import os
 import runpy
 from pathlib import Path
 import shutil
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -134,6 +135,21 @@ def write_test_recording(folder, run):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_matrix_entry_point_reports_an_interrupt_during_summary_publication(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "bin").mkdir()
+            (root / "bin/OpenRA.dll").touch()
+            (root / "content/ra/v2").mkdir(parents=True)
+            args = [str(root), "--content", str(root / "content"), "--output", str(root / "output"),
+                    "--dotnet", sys.executable, "--seeds", "42"]
+            interrupted = Mock(side_effect=KeyboardInterrupt)
+            with patch.dict(main.__globals__, {"run_matrix": interrupted}), redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(SystemExit) as stopped:
+                    main(args)
+            self.assertEqual(stopped.exception.code, 130)
+            self.assertIn("Resume from the last published viewer summary", errors.getvalue())
+
     def test_publication_retries_only_file_contention(self):
         class SharingViolation(PermissionError):
             winerror = 32

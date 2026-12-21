@@ -1199,6 +1199,8 @@ def main(argv=None):
     if retry_inputs is not None or args.seeds or args.maps:
         try:
             return run_matrix(args, *(retry_inputs or ()))
+        except KeyboardInterrupt:
+            parser.exit(130, "Matrix interrupted. Resume from the last published viewer summary.\n")
         except OSError as error:
             parser.exit(1, f"Matrix stopped while accessing files: {error}\n")
     session = Path(tempfile.mkdtemp(prefix=f"seed-{args.seed}-", dir=args.output.resolve()))
