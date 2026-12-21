@@ -110,26 +110,23 @@ def recorded_match_files(directory):
     return files
 
 
-def promote_staged_path(source, destination):
+def retry_file_contention(operation):
     for delay in (0.05, 0.1, 0.2, 0.4, 0):
         try:
-            source.replace(destination)
+            return operation()
         except OSError as error:
             busy = error.errno in (errno.EBUSY, errno.EAGAIN, errno.EWOULDBLOCK)
-            # Windows sharing and lock violations can briefly prevent a rename.
             sharing_violation = getattr(error, "winerror", None) in (32, 33)
             if not delay or not (busy or sharing_violation):
                 raise
             time.sleep(delay)
-        else:
-            return
 
 
 def publish_bytes(destination, data):
     with tempfile.TemporaryDirectory(prefix=".publish-", dir=destination.parent) as temporary:
         staged = Path(temporary) / "contents.tmp"
         staged.write_bytes(data)
-        promote_staged_path(staged, destination)
+        retry_file_contention(lambda: staged.replace(destination))
 
 
 def validate_match_endpoint(match, expected_limit):
@@ -162,7 +159,7 @@ def validate_match_events(events):
 
 
 def read_stopped_match(path, reason, expected_limit):
-    data = path.read_bytes()
+    data = retry_file_contention(path.read_bytes)
     try:
         match = json.loads(data)
         if (not isinstance(match, dict) or type(match.get("version")) is not int or match["version"] != 1 or
@@ -468,7 +465,7 @@ def read_matrix_log_bytes(viewer, record):
     log = (viewer / path).resolve()
     if not log.is_relative_to(viewer):
         raise ValueError(f"Log path leaves the viewer folder ({relative!r}).")
-    data = log.read_bytes()
+    data = retry_file_contention(log.read_bytes)
     if hashlib.sha256(data).hexdigest() != record["sha256"]:
         raise ValueError(f"SHA-256 mismatch for {relative!r}.")
     return data
@@ -668,7 +665,7 @@ def parse_matrix_summary(data):
 
 
 def read_matrix_summary(viewer):
-    return parse_matrix_summary((viewer / "summary.json").read_bytes())
+    return parse_matrix_summary(retry_file_contention((viewer / "summary.json").read_bytes))
 
 
 def matrix_pair_key(pair):
@@ -865,7 +862,7 @@ def compare_matrices(argv):
 
 def prepare_matrix_retry(args):
     viewer = args.retry_matrix.resolve()
-    data = (viewer / "summary.json").read_bytes()
+    data = retry_file_contention((viewer / "summary.json").read_bytes)
     summary = parse_matrix_summary(data)
     args.batch_id = summary.get("batchId")
     opponent = summary["opponent"]
@@ -954,7 +951,7 @@ def export_matrix_pair(viewer, directory, intervals, recordings, passed):
             (staging / name).write_bytes(data)
         try:
             for name, _ in files:
-                promote_staged_path(staging / name, pair_directory / name)
+                retry_file_contention(lambda: (staging / name).replace(pair_directory / name))
         except (OSError, KeyboardInterrupt):
             for name, _ in files:
                 # A signal can arrive just after the rename returns.
@@ -976,7 +973,7 @@ def copy_source_attempt(viewer, directory, source, pair, subdirectory="source-at
             name = f"interval-{record['interval']}.json"
             (staging / name).write_bytes(data)
             archived.append({**record, "log": f"{directory}/{subdirectory}/{name}"})
-        promote_staged_path(staging, pair_directory / subdirectory)
+        retry_file_contention(lambda: staging.replace(pair_directory / subdirectory))
     result = {"status": "incomplete", "commonFollowUpMs": pair["commonFollowUpMs"], "runs": archived}
     if "commonProductionMs" in pair:
         result["commonProductionMs"] = pair["commonProductionMs"]

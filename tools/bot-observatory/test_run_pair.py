@@ -203,6 +203,20 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
             self.assertEqual(list(folder.iterdir()), [path])
 
+    def test_stopped_match_recovers_from_a_transient_source_read_hold(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "match-test.json"
+            completed = match(100, 300)
+            completed["version"] = 1
+            completed["observation"].update(exact=True, tickLimit=300)
+            raw = (json.dumps(completed) + "\r\n").encode()
+            path.write_bytes(raw)
+            busy = OSError(errno.EBUSY, "file busy")
+            with patch.object(Path, "read_bytes", side_effect=[busy, busy, raw]) as read, patch("time.sleep"):
+                self.assertEqual(runner["read_stopped_match"](path, "client_exited", 300), (completed, raw))
+            self.assertEqual(read.call_count, 3)
+            self.assertEqual(path.read_bytes(), raw)
+
     def test_match_files_ignore_only_numbered_copies_of_the_same_recording(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory)
