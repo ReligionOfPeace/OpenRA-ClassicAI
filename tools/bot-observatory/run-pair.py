@@ -4,6 +4,7 @@
 import argparse
 import csv
 from dataclasses import dataclass
+import errno
 import hashlib
 import json
 import os
@@ -109,6 +110,28 @@ def recorded_match_files(directory):
     return files
 
 
+def promote_staged_path(source, destination):
+    for delay in (0.05, 0.1, 0.2, 0.4, 0):
+        try:
+            source.replace(destination)
+        except OSError as error:
+            busy = error.errno in (errno.EBUSY, errno.EAGAIN, errno.EWOULDBLOCK)
+            # Windows sharing and lock violations can briefly prevent a rename.
+            sharing_violation = getattr(error, "winerror", None) in (32, 33)
+            if not delay or not (busy or sharing_violation):
+                raise
+            time.sleep(delay)
+        else:
+            return
+
+
+def publish_bytes(destination, data):
+    with tempfile.TemporaryDirectory(prefix=".publish-", dir=destination.parent) as temporary:
+        staged = Path(temporary) / "contents.tmp"
+        staged.write_bytes(data)
+        promote_staged_path(staged, destination)
+
+
 def validate_match_endpoint(match, expected_limit):
     setup, observation = match["setup"], match["observation"]
     end = observation.get("observedThroughTick")
@@ -162,10 +185,8 @@ def read_stopped_match(path, reason, expected_limit):
     except ValueError as error:
         raise ValueError(f"Invalid match recording in {path}: {error}") from error
     if needs_stop_reason:
-        temp = path.with_suffix(".runner-tmp")
         data = (json.dumps(match, indent=2, ensure_ascii=False) + "\n").replace("\n", os.linesep).encode("utf-8")
-        temp.write_bytes(data)
-        temp.replace(path)
+        publish_bytes(path, data)
     return match, data
 
 
@@ -906,9 +927,8 @@ def prepare_matrix_retry(args):
 
 
 def write_matrix_summary(viewer, summary):
-    temporary = viewer / "summary.json.tmp"
-    temporary.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(viewer / "summary.json")
+    data = (json.dumps(summary, indent=2) + "\n").replace("\n", os.linesep).encode("utf-8")
+    publish_bytes(viewer / "summary.json", data)
 
 
 def export_matrix_pair(viewer, directory, intervals, recordings, passed):
@@ -934,7 +954,7 @@ def export_matrix_pair(viewer, directory, intervals, recordings, passed):
             (staging / name).write_bytes(data)
         try:
             for name, _ in files:
-                (staging / name).replace(pair_directory / name)
+                promote_staged_path(staging / name, pair_directory / name)
         except (OSError, KeyboardInterrupt):
             for name, _ in files:
                 # A signal can arrive just after the rename returns.
@@ -956,7 +976,7 @@ def copy_source_attempt(viewer, directory, source, pair, subdirectory="source-at
             name = f"interval-{record['interval']}.json"
             (staging / name).write_bytes(data)
             archived.append({**record, "log": f"{directory}/{subdirectory}/{name}"})
-        staging.replace(pair_directory / subdirectory)
+        promote_staged_path(staging, pair_directory / subdirectory)
     result = {"status": "incomplete", "commonFollowUpMs": pair["commonFollowUpMs"], "runs": archived}
     if "commonProductionMs" in pair:
         result["commonProductionMs"] = pair["commonProductionMs"]

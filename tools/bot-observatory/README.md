@@ -220,6 +220,10 @@ failed. Other pairs continue recording. Both captured files are staged before
 either final filename appears. The summary references the new files only
 after both have been published. A failed publication leaves an earlier retry
 archive available if one was already published.
+The runner briefly retries a busy or shared file during atomic promotion,
+using the same staged bytes each time. If the hold persists, the existing
+failure and resume behavior applies. A failed checkpoint or summary write
+keeps the previous file and removes the temporary copy.
 An interruption stops the batch even if its last checkpoint cannot be read.
 The summary identifies the interrupted pair so it can be resumed.
 In the browser viewer, choose the `viewer` subfolder and select a recorded pair
