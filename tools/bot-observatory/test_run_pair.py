@@ -204,6 +204,52 @@ class MatrixTests(unittest.TestCase):
                     self.assertEqual(json.loads(published.read_bytes()), initial)
                     self.assertEqual(list(viewer.iterdir()), [published])
 
+    def test_staged_summary_restarts_a_partial_write_and_preserves_published_bytes(self):
+        class SharingViolation(PermissionError):
+            winerror = 32
+
+        summary = runner["write_matrix_summary"]
+        initial = {"pairs": [{"status": "running"}]}
+        complete = {"pairs": [{"status": "completed"}]}
+        original_write = Path.write_bytes
+        scenarios = (
+            (SharingViolation(errno.EACCES, "shared file"), 2, True),
+            (OSError(errno.EBUSY, "file busy"), 5, False),
+            (OSError(errno.ENOSPC, "disk full"), 1, False),
+        )
+        with TemporaryDirectory() as directory:
+            viewer = Path(directory)
+            published = viewer / "summary.json"
+            for error, failed_attempts, succeeds in scenarios:
+                with self.subTest(error=error, succeeds=succeeds):
+                    summary(viewer, initial)
+                    previous = published.read_bytes()
+                    attempts = []
+
+                    def interrupt_write(staged, data):
+                        attempts.append((staged, data))
+                        self.assertEqual(published.read_bytes(), previous)
+                        if len(attempts) > 1:
+                            self.assertEqual(staged.read_bytes(), data[:len(data) // 2])
+                        if len(attempts) <= failed_attempts:
+                            original_write(staged, data[:len(data) // 2])
+                            raise error
+                        return original_write(staged, data)
+
+                    with patch.object(Path, "write_bytes", interrupt_write), patch("time.sleep") as sleep:
+                        if succeeds:
+                            summary(viewer, complete)
+                        else:
+                            with self.assertRaises(OSError) as raised:
+                                summary(viewer, complete)
+                            self.assertIs(raised.exception, error)
+                    self.assertEqual(len(attempts), failed_attempts + succeeds)
+                    self.assertEqual(len(set(attempts)), 1)
+                    expected_waits = failed_attempts if succeeds else failed_attempts - 1
+                    self.assertEqual(sleep.call_count, expected_waits)
+                    self.assertEqual(published.read_bytes(), attempts[0][1] if succeeds else previous)
+                    self.assertEqual(list(viewer.iterdir()), [published])
+
     def test_failed_checkpoint_promotion_preserves_original_bytes(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory)
@@ -937,6 +983,26 @@ class MatrixVerificationTests(unittest.TestCase):
             with patch.object(Path, "write_bytes", fail_second_log), self.assertRaises(OSError):
                 runner["copy_source_attempt"](output, "pair-001", self.viewer.resolve(), attempts[launches[0]][0])
             self.assertEqual(list((output / "pair-001").iterdir()), [])
+
+            retries = []
+
+            def hold_second_log(path, data):
+                if path.name == "interval-4.json":
+                    retries.append(path)
+                    self.assertFalse((output / "pair-001/source-attempt").exists())
+                    if len(retries) == 1:
+                        write_bytes(path, data[:1])
+                        raise BlockingIOError(errno.EAGAIN, "archive log temporarily busy")
+                    self.assertEqual(path.read_bytes(), data[:1])
+                return write_bytes(path, data)
+
+            with patch.object(Path, "write_bytes", hold_second_log), patch("time.sleep") as sleep:
+                archived = runner["copy_source_attempt"](output, "pair-001", self.viewer.resolve(),
+                                                         attempts[launches[0]][0])
+            self.assertEqual(len(retries), 2)
+            sleep.assert_called_once()
+            runner["verify_archived_attempts"](output.resolve(), self.summary, {"seed": 42, "sourceAttempt": archived})
+            self.assertEqual(list((output / "pair-001").iterdir()), [output / "pair-001/source-attempt"])
 
         changed = self.viewer / record["log"]
         changed.write_bytes(changed.read_bytes() + b" ")

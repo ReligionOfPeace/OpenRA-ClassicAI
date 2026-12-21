@@ -122,10 +122,15 @@ def retry_file_contention(operation):
             time.sleep(delay)
 
 
+def write_staged_bytes(path, data):
+    # Each attempt truncates the private file, including any partial preceding write.
+    retry_file_contention(lambda: path.write_bytes(data))
+
+
 def publish_bytes(destination, data):
     with tempfile.TemporaryDirectory(prefix=".publish-", dir=destination.parent) as temporary:
         staged = Path(temporary) / "contents.tmp"
-        staged.write_bytes(data)
+        write_staged_bytes(staged, data)
         retry_file_contention(lambda: staged.replace(destination))
 
 
@@ -948,7 +953,7 @@ def export_matrix_pair(viewer, directory, intervals, recordings, passed):
     with tempfile.TemporaryDirectory(prefix=".recording-", dir=pair_directory) as temporary:
         staging = Path(temporary)
         for name, data in files:
-            (staging / name).write_bytes(data)
+            write_staged_bytes(staging / name, data)
         try:
             for name, _ in files:
                 retry_file_contention(lambda: (staging / name).replace(pair_directory / name))
@@ -971,7 +976,7 @@ def copy_source_attempt(viewer, directory, source, pair, subdirectory="source-at
         staging = Path(temporary)
         for record, data in zip(pair["runs"], logs):
             name = f"interval-{record['interval']}.json"
-            (staging / name).write_bytes(data)
+            write_staged_bytes(staging / name, data)
             archived.append({**record, "log": f"{directory}/{subdirectory}/{name}"})
         retry_file_contention(lambda: staging.replace(pair_directory / subdirectory))
     result = {"status": "incomplete", "commonFollowUpMs": pair["commonFollowUpMs"], "runs": archived}
