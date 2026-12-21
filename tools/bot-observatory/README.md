@@ -291,14 +291,19 @@ matched by its log checksums. Otherwise it returns to the batch summary.
 When a first attack was unobserved, the picker and the offline verifier
 list the shared production cutoff if both logs cover production. A failed pair leaves its
 logs in place, and the remaining pairs still run. Add `--retry-timeout` with a value greater than `--timeout` to
-retry once when a log records a wall-clock timeout. The runner keeps the
-original attempt in the portable viewer folder and records its endpoints
+retry once after a wall-clock timeout, including when a run times out before
+writing its first checkpoint. In that case, the batch results show the first
+attempt's timeout without a cutoff. The original engine output remains in
+the run directory. If both first-attempt logs are available, the runner keeps
+them in the portable viewer folder and records their endpoints
 and checksums in the summary. While the retry is running, you can open the
 first attempt and inspect its provisional cutoff. When both attempts have
 logs, use **First attempt** and **Retry** in the same picker to switch between
 them. The offline verifier checks the archived first-attempt logs too. If the retry fails
 before it can produce a pair, the viewer export retains the two original logs
-as incomplete and the summary records the retry error. The command exits
+as incomplete and the summary records the retry error. When the first attempt
+had no checkpoint and the retry fails, the pair is marked failed and both
+diagnostics remain in the summary. The command exits
 nonzero if any pair still fails or stops unexpectedly.
 
 ### Retry unfinished entries
