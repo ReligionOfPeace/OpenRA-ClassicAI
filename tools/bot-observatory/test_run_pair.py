@@ -1,6 +1,7 @@
 from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
 import csv
+import errno
 import hashlib
 import io
 import json
@@ -8,6 +9,7 @@ import os
 import runpy
 from pathlib import Path
 import shutil
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -133,6 +135,104 @@ def write_test_recording(folder, run):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_matrix_entry_point_reports_an_interrupt_during_summary_publication(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "bin").mkdir()
+            (root / "bin/OpenRA.dll").touch()
+            (root / "content/ra/v2").mkdir(parents=True)
+            args = [str(root), "--content", str(root / "content"), "--output", str(root / "output"),
+                    "--dotnet", sys.executable, "--seeds", "42"]
+            interrupted = Mock(side_effect=KeyboardInterrupt)
+            with patch.dict(main.__globals__, {"run_matrix": interrupted}), redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(SystemExit) as stopped:
+                    main(args)
+            self.assertEqual(stopped.exception.code, 130)
+            self.assertIn("Resume from the last published viewer summary", errors.getvalue())
+
+    def test_publication_retries_only_file_contention(self):
+        class SharingViolation(PermissionError):
+            winerror = 32
+
+        class LockViolation(PermissionError):
+            winerror = 33
+
+        summary = runner["write_matrix_summary"]
+        initial = {"pairs": [{"status": "running"}]}
+        complete = {"pairs": [{"status": "completed"}]}
+        errors = (
+            OSError(errno.EBUSY, "file busy"),
+            BlockingIOError(errno.EAGAIN, "try again"),
+            SharingViolation(errno.EACCES, "shared file"),
+            LockViolation(errno.EACCES, "locked file"),
+        )
+        original = Path.replace
+        with TemporaryDirectory() as directory:
+            viewer = Path(directory)
+            published = viewer / "summary.json"
+            for error in errors:
+                with self.subTest(error=type(error).__name__, errno=error.errno):
+                    summary(viewer, initial)
+                    attempts = []
+
+                    def release_after_second_attempt(staged, destination):
+                        attempts.append(staged)
+                        self.assertEqual(json.loads(published.read_bytes()), initial)
+                        self.assertEqual(json.loads(staged.read_bytes()), complete)
+                        if len(attempts) <= 2:
+                            raise error
+                        return original(staged, destination)
+
+                    with patch.object(Path, "replace", release_after_second_attempt), patch("time.sleep") as sleep:
+                        summary(viewer, complete)
+                    self.assertEqual(len(attempts), 3)
+                    self.assertEqual(len(set(attempts)), 1)
+                    self.assertEqual(sleep.call_count, 2)
+                    self.assertEqual(json.loads(published.read_bytes()), complete)
+                    self.assertEqual(list(viewer.iterdir()), [published])
+
+            for error, expected_attempts in ((errors[0], 5), (PermissionError(errno.EACCES, "denied"), 1),
+                                             (OSError(errno.ENOSPC, "disk full"), 1)):
+                with self.subTest(error=error):
+                    summary(viewer, initial)
+                    with patch.object(Path, "replace", side_effect=error) as promote, patch("time.sleep") as sleep:
+                        with self.assertRaises(OSError) as raised:
+                            summary(viewer, complete)
+                    self.assertIs(raised.exception, error)
+                    self.assertEqual(promote.call_count, expected_attempts)
+                    self.assertEqual(sleep.call_count, expected_attempts - 1)
+                    self.assertEqual(json.loads(published.read_bytes()), initial)
+                    self.assertEqual(list(viewer.iterdir()), [published])
+
+    def test_failed_checkpoint_promotion_preserves_original_bytes(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            path = folder / "match-test.json"
+            payload = match(100, 300)
+            payload["version"] = 1
+            payload["observation"].update(stopReason="in_progress", exact=True, tickLimit=300)
+            original = json.dumps(payload).encode()
+            path.write_bytes(original)
+            with patch.object(Path, "replace", side_effect=PermissionError(errno.EACCES, "denied")), \
+                    self.assertRaises(PermissionError):
+                runner["read_stopped_match"](path, "wall_timeout", 300)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(folder.iterdir()), [path])
+
+    def test_stopped_match_recovers_from_a_transient_source_read_hold(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "match-test.json"
+            completed = match(100, 300)
+            completed["version"] = 1
+            completed["observation"].update(exact=True, tickLimit=300)
+            raw = (json.dumps(completed) + "\r\n").encode()
+            path.write_bytes(raw)
+            busy = OSError(errno.EBUSY, "file busy")
+            with patch.object(Path, "read_bytes", side_effect=[busy, busy, raw]) as read, patch("time.sleep"):
+                self.assertEqual(runner["read_stopped_match"](path, "client_exited", 300), (completed, raw))
+            self.assertEqual(read.call_count, 3)
+            self.assertEqual(path.read_bytes(), raw)
+
     def test_match_files_ignore_only_numbered_copies_of_the_same_recording(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory)

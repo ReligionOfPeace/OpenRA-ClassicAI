@@ -4,6 +4,7 @@
 import argparse
 import csv
 from dataclasses import dataclass
+import errno
 import hashlib
 import json
 import os
@@ -109,6 +110,25 @@ def recorded_match_files(directory):
     return files
 
 
+def retry_file_contention(operation):
+    for delay in (0.05, 0.1, 0.2, 0.4, 0):
+        try:
+            return operation()
+        except OSError as error:
+            busy = error.errno in (errno.EBUSY, errno.EAGAIN, errno.EWOULDBLOCK)
+            sharing_violation = getattr(error, "winerror", None) in (32, 33)
+            if not delay or not (busy or sharing_violation):
+                raise
+            time.sleep(delay)
+
+
+def publish_bytes(destination, data):
+    with tempfile.TemporaryDirectory(prefix=".publish-", dir=destination.parent) as temporary:
+        staged = Path(temporary) / "contents.tmp"
+        staged.write_bytes(data)
+        retry_file_contention(lambda: staged.replace(destination))
+
+
 def validate_match_endpoint(match, expected_limit):
     setup, observation = match["setup"], match["observation"]
     end = observation.get("observedThroughTick")
@@ -139,7 +159,7 @@ def validate_match_events(events):
 
 
 def read_stopped_match(path, reason, expected_limit):
-    data = path.read_bytes()
+    data = retry_file_contention(path.read_bytes)
     try:
         match = json.loads(data)
         if (not isinstance(match, dict) or type(match.get("version")) is not int or match["version"] != 1 or
@@ -162,10 +182,8 @@ def read_stopped_match(path, reason, expected_limit):
     except ValueError as error:
         raise ValueError(f"Invalid match recording in {path}: {error}") from error
     if needs_stop_reason:
-        temp = path.with_suffix(".runner-tmp")
         data = (json.dumps(match, indent=2, ensure_ascii=False) + "\n").replace("\n", os.linesep).encode("utf-8")
-        temp.write_bytes(data)
-        temp.replace(path)
+        publish_bytes(path, data)
     return match, data
 
 
@@ -447,7 +465,7 @@ def read_matrix_log_bytes(viewer, record):
     log = (viewer / path).resolve()
     if not log.is_relative_to(viewer):
         raise ValueError(f"Log path leaves the viewer folder ({relative!r}).")
-    data = log.read_bytes()
+    data = retry_file_contention(log.read_bytes)
     if hashlib.sha256(data).hexdigest() != record["sha256"]:
         raise ValueError(f"SHA-256 mismatch for {relative!r}.")
     return data
@@ -647,7 +665,7 @@ def parse_matrix_summary(data):
 
 
 def read_matrix_summary(viewer):
-    return parse_matrix_summary((viewer / "summary.json").read_bytes())
+    return parse_matrix_summary(retry_file_contention((viewer / "summary.json").read_bytes))
 
 
 def matrix_pair_key(pair):
@@ -844,7 +862,7 @@ def compare_matrices(argv):
 
 def prepare_matrix_retry(args):
     viewer = args.retry_matrix.resolve()
-    data = (viewer / "summary.json").read_bytes()
+    data = retry_file_contention((viewer / "summary.json").read_bytes)
     summary = parse_matrix_summary(data)
     args.batch_id = summary.get("batchId")
     opponent = summary["opponent"]
@@ -906,9 +924,8 @@ def prepare_matrix_retry(args):
 
 
 def write_matrix_summary(viewer, summary):
-    temporary = viewer / "summary.json.tmp"
-    temporary.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(viewer / "summary.json")
+    data = (json.dumps(summary, indent=2) + "\n").replace("\n", os.linesep).encode("utf-8")
+    publish_bytes(viewer / "summary.json", data)
 
 
 def export_matrix_pair(viewer, directory, intervals, recordings, passed):
@@ -934,7 +951,7 @@ def export_matrix_pair(viewer, directory, intervals, recordings, passed):
             (staging / name).write_bytes(data)
         try:
             for name, _ in files:
-                (staging / name).replace(pair_directory / name)
+                retry_file_contention(lambda: (staging / name).replace(pair_directory / name))
         except (OSError, KeyboardInterrupt):
             for name, _ in files:
                 # A signal can arrive just after the rename returns.
@@ -956,7 +973,7 @@ def copy_source_attempt(viewer, directory, source, pair, subdirectory="source-at
             name = f"interval-{record['interval']}.json"
             (staging / name).write_bytes(data)
             archived.append({**record, "log": f"{directory}/{subdirectory}/{name}"})
-        staging.replace(pair_directory / subdirectory)
+        retry_file_contention(lambda: staging.replace(pair_directory / subdirectory))
     result = {"status": "incomplete", "commonFollowUpMs": pair["commonFollowUpMs"], "runs": archived}
     if "commonProductionMs" in pair:
         result["commonProductionMs"] = pair["commonProductionMs"]
@@ -1179,10 +1196,13 @@ def main(argv=None):
         print("All source pairs are complete and verified.")
         return 0
     args.output.mkdir(parents=True, exist_ok=True)
-    if retry_inputs is not None:
-        return run_matrix(args, *retry_inputs)
-    if args.seeds or args.maps:
-        return run_matrix(args)
+    if retry_inputs is not None or args.seeds or args.maps:
+        try:
+            return run_matrix(args, *(retry_inputs or ()))
+        except KeyboardInterrupt:
+            parser.exit(130, "Matrix interrupted. Resume from the last published viewer summary.\n")
+        except OSError as error:
+            parser.exit(1, f"Matrix stopped while accessing files: {error}\n")
     session = Path(tempfile.mkdtemp(prefix=f"seed-{args.seed}-", dir=args.output.resolve()))
     try:
         passed, _ = run_session(args, session)
