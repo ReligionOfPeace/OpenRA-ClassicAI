@@ -10,7 +10,7 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 runner = runpy.run_path(Path(__file__).with_name("run-pair.py"))
 print_comparison = runner["print_comparison"]
@@ -161,18 +161,115 @@ class MatrixTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "match-test.json"
             completed = match(100, 300)
+            completed["version"] = 1
+            completed["observation"].update(exact=True, tickLimit=300)
             terminal = (json.dumps(completed, indent=4) + "\r\n").encode("utf-8")
             path.write_bytes(terminal)
-            self.assertEqual(runner["read_stopped_match"](path, "client_exited"), (completed, terminal))
+            self.assertEqual(runner["read_stopped_match"](path, "client_exited", 300), (completed, terminal))
 
             completed["observation"]["stopReason"] = "in_progress"
             path.write_text(json.dumps(completed), encoding="utf-8")
-            observed, data = runner["read_stopped_match"](path, "wall_timeout")
+            observed, data = runner["read_stopped_match"](path, "wall_timeout", 300)
             self.assertEqual(observed["observation"]["stopReason"], "wall_timeout")
             self.assertEqual(observed["observation"]["observedThroughTick"], 300)
             self.assertFalse(observed["observation"]["exact"])
             self.assertEqual(json.loads(data), observed)
             self.assertEqual(path.read_bytes(), data)
+
+    def test_invalid_recordings_are_reported_without_rewriting_the_source(self):
+        complete = match(100, 300)
+        complete["version"] = 1
+        complete["observation"].update(exact=True, tickLimit=300)
+        cases = (
+            (b'{"version":1}', "setup object"),
+            (b'{"version":1', "Expecting"),
+            (json.dumps({**complete, "version": True}).encode(), "version 1 match data"),
+            (json.dumps({**complete, "events": ["attack"]}).encode(), "Invalid match milestones"),
+            (json.dumps({**complete, "observation": {"stopReason": "in_progress",
+                                                     "observedThroughTick": -1}}).encode(), "observation tick"),
+            (json.dumps({**complete, "observation": {**complete["observation"], "exact": False}}).encode(),
+             "endpoint is not exact"),
+            (json.dumps({**complete, "observation": {**complete["observation"], "tickLimit": 300.0}}).encode(),
+             "configured tick limit"),
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "match-test.json"
+            for raw, message in cases:
+                with self.subTest(message=message):
+                    path.write_bytes(raw)
+                    with self.assertRaisesRegex(ValueError, f"match-test.json: .*{message}"):
+                        runner["read_stopped_match"](path, "wall_timeout", 300)
+                    self.assertEqual(path.read_bytes(), raw)
+
+    def test_invalid_checkpoint_does_not_mask_a_user_interrupt(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = Namespace(benchmark=False, content=root, engine=root, seed=42, max_ticks=300,
+                             isolate_bot_random=False, stop_at_objectives=False, checkpoint_ticks=None,
+                             dotnet="dotnet", platform=None, timeout=1)
+            profile = runner["MatchProfile"]("", "blitz.oramap", "normal/russia/2")
+            process = MagicMock()
+            process.wait.side_effect = [KeyboardInterrupt, 0]
+            process.poll.return_value = None
+            checkpoint = root / "interval-2/match-test.json"
+
+            def open_engine(*unused_args, **unused_kwargs):
+                checkpoint.write_bytes(b'{"version": 1')
+                process.__enter__.return_value = process
+                return process
+
+            with patch("subprocess.Popen", side_effect=open_engine) as spawn, \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(KeyboardInterrupt):
+                    runner["run_match"](args, root, 2, profile)
+            spawn.assert_called_once()
+            process.terminate.assert_called_once()
+            self.assertIn("Could not finalize interrupted checkpoint", errors.getvalue())
+            self.assertEqual(checkpoint.read_bytes(), b'{"version": 1')
+
+    def test_failed_publication_leaves_no_final_logs_and_preserves_the_archive(self):
+        export = runner["export_matrix_pair"]
+        recordings = []
+        for attack in (100, 200):
+            run = match(attack, 300)
+            run["setup"]["mapUid"] = "a" * 40
+            recordings.append((run, json.dumps(run).encode()))
+        with TemporaryDirectory() as directory:
+            viewer = Path(directory)
+            first = export(viewer, "pair-001/first-attempt", (2, 4), recordings, False)
+            pair_directory = viewer / "pair-001"
+            archive = {viewer / record["log"]: data for record, (_, data) in zip(first["runs"], recordings)}
+            for method in ("write_bytes", "replace"):
+                original = getattr(Path, method)
+
+                def fail_second_log(path, argument):
+                    if path.name == "interval-4.json":
+                        raise OSError("injected publication failure")
+                    return original(path, argument)
+
+                with self.subTest(method=method), patch.object(Path, method, fail_second_log):
+                    with self.assertRaisesRegex(OSError, "injected publication failure"):
+                        export(viewer, "pair-001", (2, 4), recordings, True)
+                self.assertEqual(list(pair_directory.iterdir()), [pair_directory / "first-attempt"])
+                for path, data in archive.items():
+                    self.assertEqual(path.read_bytes(), data)
+
+            replace = Path.replace
+
+            def interrupt_after_promotion(path, destination):
+                replace(path, destination)
+                raise KeyboardInterrupt
+
+            with patch.object(Path, "replace", interrupt_after_promotion):
+                with self.assertRaises(KeyboardInterrupt):
+                    export(viewer, "pair-001", (2, 4), recordings, True)
+            self.assertEqual(list(pair_directory.iterdir()), [pair_directory / "first-attempt"])
+
+            finished = export(viewer, "pair-001", (2, 4), recordings, True)
+            self.assertEqual(finished["status"], "completed")
+            for record, (_, data) in zip(finished["runs"], recordings):
+                self.assertEqual((viewer / record["log"]).read_bytes(), data)
+                self.assertEqual(record["sha256"], hashlib.sha256(data).hexdigest())
 
     def test_matrix_saves_each_pair_and_continues_after_failure(self):
         runner_matrix = runner["run_matrix"]
