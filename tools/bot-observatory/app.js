@@ -682,6 +682,12 @@ matrixFolder.addEventListener('change', async () => {
       throw new Error('The matrix summary has an invalid simulation tick limit.');
     const controls = {bot, difficulty, stopAtObjectives: summary.stopAtObjectives ?? false,
       intervals, opponent, isolatedBotRandom, maxTicks};
+    const copiedArchives = new Map();
+    for (const entry of summary.pairs) {
+      if (entry.pendingArchive === undefined) continue;
+      copiedArchives.set(entry, await inspectCopiedArchive(entry, files, controls));
+      if (version !== matrixImportVersion) return;
+    }
     if (version !== matrixImportVersion) return;
 
     const focus = document.activeElement?.dataset;
@@ -725,6 +731,11 @@ matrixFolder.addEventListener('change', async () => {
       }
       if (source)
         add({...entry.sourceAttempt, seed: entry.seed}, 'Source attempt');
+      const copied = copiedArchives.get(entry);
+      if (copied?.archive)
+        add(copied.archive, 'Copied archive');
+      else if (copied?.error)
+        add({seed: entry.seed, status: 'pending', error: copied.error}, 'Copied archive');
       if (first && (!retryFailed || archivedFallback)) {
         add({...entry.firstAttempt, seed: entry.seed, retryError: entry.retryError}, 'First attempt');
       }
@@ -732,7 +743,7 @@ matrixFolder.addEventListener('change', async () => {
         add({status: 'failed', seed: entry.seed, error: entry.firstAttempt.error}, 'First attempt');
       if (!archivedFallback || entry.status !== 'incomplete') {
         const attempt = retryFailed && entry.status === 'incomplete' ? 'First attempt'
-          : source || first || firstFailed || earlier.length || resumedMatrix ? 'Retry' : '';
+          : source || copied?.archive || first || firstFailed || earlier.length || resumedMatrix ? 'Retry' : '';
         add({...entry, retryError: archivedFallback ? undefined : entry.retryError}, attempt);
       }
     }
@@ -872,6 +883,53 @@ async function readMatrixRun(file, record) {
   return {run: validateRun(JSON.parse(new TextDecoder().decode(bytes))), checksumVerified: true};
 }
 
+function checkMatrixRuns(entry, loaded, controls) {
+  checkMatrixControls(entry, loaded, controls);
+  const differences = runControlDifferences(...loaded);
+  if (differences.length)
+    throw new Error('The pair uses different recorded controls: ' + differences.join(', ') + '.');
+  checkMatrixTiming(entry, loaded);
+  checkMatrixOutcome(entry, loaded, controls);
+}
+
+async function inspectCopiedArchive(entry, files, controls) {
+  const archive = {...entry.pendingArchive, seed: entry.seed};
+  const records = archive.runs;
+  if (archive.status !== 'incomplete' || typeof entry.directory !== 'string' ||
+      !/^pair-[0-9]{3,}$/.test(entry.directory) || !controls.intervals || !Array.isArray(records) ||
+      records.length !== 2 || records.some(record => typeof record?.log !== 'string' ||
+        typeof record.sha256 !== 'string' || !sha256Pattern.test(record.sha256)))
+    return {error: 'Invalid copied archive metadata.'};
+
+  const paths = records.map(record => record.log);
+  const directory = paths[0].split('/')[1];
+  if (!/^(?:source-attempt|earlier-attempt-[0-9]{3,})$/.test(directory ?? '') ||
+      paths.some((path, index) => path !==
+        entry.directory + '/' + directory + '/interval-' + controls.intervals[index] + '.json'))
+    return {error: 'Copied archive paths do not match this pair.'};
+
+  const published = [...(Array.isArray(entry.earlierAttempts) ? entry.earlierAttempts : []),
+    entry.sourceAttempt, entry.firstAttempt, entry];
+  if (published.some(attempt => Array.isArray(attempt?.runs) && attempt.runs.length === paths.length &&
+      attempt.runs.every((record, index) => record?.log === paths[index])))
+    return null;
+
+  if (!paths.every(path => files.has(path)))
+    return {error: 'Both copied logs are needed to verify this archive.'};
+  if (!globalThis.crypto?.subtle)
+    return {error: 'Checksum verification is unavailable in this browser.'};
+
+  try {
+    const results = await Promise.all(records.map(record => readMatrixRun(files.get(record.log), record)));
+    if (!results.every(result => result.checksumVerified))
+      throw new Error('Both copied logs require verified checksums.');
+    checkMatrixRuns(archive, results.map(result => result.run), controls);
+    return {archive};
+  } catch (failure) {
+    return {error: 'Could not verify the copied archive. ' + failure.message};
+  }
+}
+
 async function loadMatrixPair(preserveView = false) {
   if (!matrixPair.value) {
     setActiveMatrixPair(null);
@@ -893,12 +951,7 @@ async function loadMatrixPair(preserveView = false) {
     const results = await Promise.all(files.map((file, index) => readMatrixRun(file, entry.runs[index])));
     const loaded = results.map(result => result.run);
     if (!isCurrent()) return;
-    checkMatrixControls(entry, loaded, controls);
-    const differences = runControlDifferences(...loaded);
-    if (differences.length)
-      throw new Error('The pair uses different recorded controls: ' + differences.join(', ') + '.');
-    checkMatrixTiming(entry, loaded);
-    checkMatrixOutcome(entry, loaded, controls);
+    checkMatrixRuns(entry, loaded, controls);
     for (const [index, run] of loaded.entries()) {
       runs[index] = run;
       inputs[index].value = '';
