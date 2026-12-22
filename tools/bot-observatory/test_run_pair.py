@@ -1246,6 +1246,33 @@ class MatrixVerificationTests(unittest.TestCase):
                 self.assertEqual((self.viewer / original_log["log"]).read_bytes(),
                                  (viewer / copied_log["log"]).read_bytes())
 
+    def test_manual_resume_keeps_logless_failures_through_the_retry_chain(self):
+        first = "The 2-tick run timed out before writing a checkpoint."
+        second = "Retry failed. The 4-tick run timed out before writing a checkpoint."
+        self.pair.update(status="failed", firstAttempt={"status": "failed", "error": first},
+                         error=second + r" See C:\OpenRA runs\interval-4\openra.log.")
+        del self.pair["runs"]
+        manifest = self.viewer / "summary.json"
+        manifest.write_text(json.dumps(self.summary), encoding="utf-8")
+        original = manifest.read_bytes()
+
+        viewer, summary = self.interrupt_retry(run_session=Mock(side_effect=KeyboardInterrupt))
+        entry, = summary["pairs"]
+        self.assertEqual(entry["priorFailures"], [first, second])
+        self.assertNotIn("sourceAttempt", entry)
+        self.assertEqual(list(viewer.iterdir()), [viewer / "summary.json"])
+        self.assertEqual(manifest.read_bytes(), original)
+
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--verify-matrix", str(viewer)]), 1)
+        self.assertEqual(output.getvalue().splitlines()[1:], [
+            f"  Prior failure 1: {first}",
+            f"  Prior failure 2: {second}",
+        ])
+        options = Namespace(retry_matrix=viewer, timeout=None, platform=None, checkpoint_ticks=None)
+        launches, _, histories = runner["prepare_matrix_retry"](options)
+        self.assertEqual(histories[launches[0]], [first, second])
+
     def test_interruption_during_archiving_keeps_a_readable_manifest(self):
         self.arrange_retry_history()
         copy_attempt = runner["copy_source_attempt"]

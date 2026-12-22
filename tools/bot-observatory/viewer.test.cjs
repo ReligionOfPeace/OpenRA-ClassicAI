@@ -660,6 +660,19 @@ test('a timeout before the first checkpoint retains a diagnostic and announces i
   assert.equal(rows().length, 1);
   assert.match(rows()[0].children[0].contents, /Retry/);
   assert.match(ui.byId('matrix-status').contents, /Retry.*Log checksums verified/);
+
+  resumed.priorFailures = [firstAttempt.error, null, 'Retry failed before writing a checkpoint.'];
+  await refresh(resumed, [matrixFile('a.json', a), matrixFile('b.json', b)],
+    {retryOfSha256: 'c'.repeat(64)});
+  assert.equal(rows().length, 3);
+  for (const [index, message] of [[0, firstAttempt.error], [1, resumed.priorFailures[2]]]) {
+    assert.match(rows()[index].children[0].contents, new RegExp('Prior failure ' + (index + 1)));
+    assert.equal(rows()[index].children.at(-1).children.length, 0);
+    assert.ok(rows()[index].children[2].contents.includes(message));
+  }
+  assert.match(rows()[2].children[0].contents, /Retry/);
+  assert.equal(selector.children.length, 2);
+  assert.match(ui.byId('matrix-status').contents, /Retry.*Log checksums verified/);
 });
 
 test('related batches announce newly recorded pairs without a selection', async () => {

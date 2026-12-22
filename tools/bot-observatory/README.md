@@ -332,7 +332,10 @@ cutoffs in one folder. When resuming an interrupted or incomplete retry,
 the latest inspectable attempt becomes **Source attempt**. Older verified
 attempts appear first as **Earlier attempt 1**, **Earlier attempt 2**, and
 so on. The runner skips missing or damaged source logs and can still
-retry the pair. The offline verifier checks every copied attempt.
+retry the pair. Failure messages from earlier runs remain visible as
+**Prior failure** rows even when they have no recording. The original
+engine log paths stay in their source manifests. The text report from
+the offline verifier lists these messages and checks every copied recording.
 If the source records a checkpoint interval, the retry uses it unless
 `--checkpoint-ticks` supplies a new request.
 

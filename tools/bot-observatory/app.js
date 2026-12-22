@@ -702,6 +702,10 @@ matrixFolder.addEventListener('change', async () => {
         const identity = addMatrixPair(attempt, map, label, files, controls);
         if (identity) declared.add(identity);
       }
+      const diagnostics = Array.isArray(entry.priorFailures)
+        ? entry.priorFailures.filter(error => typeof error === 'string' && error.trim()) : [];
+      for (const [index, error] of diagnostics.entries())
+        add({status: 'failed', seed: entry.seed, error}, 'Prior failure ' + (index + 1));
       const hasLogs = attempt => attempt?.status === 'incomplete' && Array.isArray(attempt.runs);
       const source = hasLogs(entry.sourceAttempt);
       const first = hasLogs(entry.firstAttempt);
