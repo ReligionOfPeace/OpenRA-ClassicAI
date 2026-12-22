@@ -1066,15 +1066,16 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
     }
     if retry_of is not None:
         summary["retryOfSha256"] = retry_of
+    source_attempts = source_attempts or {}
+    for entry, launch in zip(summary["pairs"], launches):
+        diagnostics = [attempt for attempt in source_attempts.get(launch, []) if isinstance(attempt, str)]
+        if diagnostics:
+            entry["priorFailures"] = diagnostics
     write_matrix_summary(viewer, summary)
     if source_attempts:
         source = args.retry_matrix.resolve()
         for entry, launch in zip(summary["pairs"], launches):
-            history = source_attempts.get(launch, [])
-            diagnostics = [attempt for attempt in history if isinstance(attempt, str)]
-            if diagnostics:
-                entry["priorFailures"] = diagnostics
-            history = [attempt for attempt in history if isinstance(attempt, dict)]
+            history = [attempt for attempt in source_attempts.get(launch, []) if isinstance(attempt, dict)]
             try:
                 for index, attempt in enumerate(history, 1):
                     folder = "source-attempt" if index == len(history) else f"earlier-attempt-{index:03}"
@@ -1084,16 +1085,15 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
                         print(f"{entry['map']} seed {entry['seed']}: source logs could not be copied. {error}",
                               file=sys.stderr, flush=True)
                     else:
-                        if index == len(history):
-                            entry["sourceAttempt"] = archived
-                        else:
-                            entry.setdefault("earlierAttempts", []).append(archived)
+                        if previous := entry.get("sourceAttempt"):
+                            entry.setdefault("earlierAttempts", []).append(previous)
+                        entry["sourceAttempt"] = archived
+                        write_matrix_summary(viewer, summary)
             except KeyboardInterrupt:
                 entry["status"] = "interrupted"
                 write_matrix_summary(viewer, summary)
                 print(f"Matrix interrupted. See {viewer / 'summary.json'}.", file=sys.stderr)
                 return 130
-        write_matrix_summary(viewer, summary)
     for entry, (map_name, seed) in zip(summary["pairs"], launches):
         session = root / entry["directory"]
         session.mkdir()

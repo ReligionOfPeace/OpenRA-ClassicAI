@@ -1280,22 +1280,36 @@ class MatrixVerificationTests(unittest.TestCase):
 
     def test_interruption_during_archiving_keeps_a_readable_manifest(self):
         self.arrange_retry_history()
+        self.summary["pairs"].append({
+            "map": "warwind.oramap", "seed": 43, "status": "failed",
+            "error": "The 4-tick run timed out before writing a checkpoint.",
+        })
+        (self.viewer / "summary.json").write_text(json.dumps(self.summary), encoding="utf-8")
         copy_attempt = runner["copy_source_attempt"]
 
         def copy_until_interrupted(viewer, directory, source, attempt, folder):
+            snapshot = runner["read_matrix_summary"](viewer)
+            first, second = snapshot["pairs"]
+            self.assertEqual(second["priorFailures"], [self.summary["pairs"][1]["error"]])
             if folder == "earlier-attempt-002":
+                self.assertEqual(first["sourceAttempt"]["commonFollowUpMs"], 1600)
+                self.assertNotIn("earlierAttempts", first)
+                runner["verify_archived_attempts"](viewer, snapshot, first)
                 raise KeyboardInterrupt
             return copy_attempt(viewer, directory, source, attempt, folder)
 
         viewer, summary = self.interrupt_retry(copy_source_attempt=copy_until_interrupted)
-        entry, = summary["pairs"]
+        entry, untouched = summary["pairs"]
+        self.assertEqual(untouched["status"], "pending")
+        self.assertEqual(untouched["priorFailures"], [self.summary["pairs"][1]["error"]])
         self.assertEqual(entry["status"], "interrupted")
-        self.assertNotIn("sourceAttempt", entry)
-        self.assertEqual([item["commonFollowUpMs"] for item in entry["earlierAttempts"]], [1600])
+        self.assertNotIn("earlierAttempts", entry)
+        self.assertEqual(entry["sourceAttempt"]["commonFollowUpMs"], 1600)
         runner["verify_archived_attempts"](viewer, summary, entry)
         options = Namespace(retry_matrix=viewer, timeout=None, platform=None, checkpoint_ticks=None)
         launches, _, histories = runner["prepare_matrix_retry"](options)
-        self.assertEqual(histories[launches[0]], entry["earlierAttempts"])
+        self.assertEqual(histories[launches[0]], [entry["sourceAttempt"]])
+        self.assertEqual(histories[launches[1]], untouched["priorFailures"])
 
     def test_retry_omits_a_corrupt_older_attempt_and_a_duplicate_fallback(self):
         older, source, first = self.arrange_retry_history()

@@ -336,8 +336,12 @@ so on. The runner skips missing or damaged source logs and can still
 retry the pair. Failure messages from earlier runs remain visible as
 **Prior failure** rows even when they have no recording, including when a
 failed automatic retry fell back to the first attempt's logs. The original
-engine log paths stay in their source manifests. The text report from
-the offline verifier lists these messages and checks every copied recording.
+engine log paths stay in their source manifests. The new folder publishes
+all prior failures before it starts copying recordings and updates the
+manifest after each successful copy. If a later copy fails, the newest
+successfully copied recording remains the source attempt. The text report
+from the offline verifier lists these messages and checks every copied
+recording.
 If the source records a checkpoint interval, the retry uses it unless
 `--checkpoint-ticks` supplies a new request.
 
