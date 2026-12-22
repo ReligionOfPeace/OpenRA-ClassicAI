@@ -53,6 +53,12 @@ class VerifiedPair:
     production_rows: tuple = ()
 
 
+class MissingCheckpointTimeout(RuntimeError):
+    def __init__(self, interval, log_file):
+        self.description = f"The {interval}-tick run timed out before writing a checkpoint."
+        super().__init__(f"{self.description} See {log_file}.")
+
+
 def prepare_profile(args, session):
     settings = PROFILE.read_text(encoding="utf-8")
     settings = settings.replace(
@@ -259,6 +265,8 @@ def run_match(args, session, interval, profile):
                 print(f"Could not finalize interrupted checkpoint in {run}: {error}", file=sys.stderr)
 
     if len(files) != 1:
+        if interrupted == "wall_timeout" and not files and not any(run.glob("match-*.json")):
+            raise MissingCheckpointTimeout(interval, log_file)
         raise RuntimeError(f"Expected one match log (OpenRA exit {process.returncode}). See {log_file}.")
     if interrupted == "client_exited" and process.returncode != 0:
         raise RuntimeError(f"OpenRA exited with status {process.returncode}. See {log_file}.")
@@ -613,6 +621,13 @@ def verify_archived_attempts(viewer, summary, pair, include_production=False):
     return verified
 
 
+def prior_failures(pair):
+    failures = pair.get("priorFailures", [])
+    if not isinstance(failures, list):
+        return []
+    return [error for error in failures if isinstance(error, str) and error.strip()]
+
+
 def retry_history(viewer, summary, pair):
     earlier = pair.get("earlierAttempts", [])
     if not isinstance(earlier, list):
@@ -635,7 +650,15 @@ def retry_history(viewer, summary, pair):
     if (len(history) >= 2 and history[-1] is pair and
             history[-2] is pair.get("firstAttempt") and repeats_first_attempt(pair)):
         history.pop()
-    return history
+    diagnostics = prior_failures(pair)
+    for attempt in (pair.get("firstAttempt"), pair):
+        if isinstance(attempt, dict) and attempt.get("status") == "failed":
+            error = attempt.get("error")
+            if isinstance(error, str) and error.strip():
+                # Keep the original log path in the source manifest. It is not
+                # usable from a copied viewer folder.
+                diagnostics.append(re.sub(r" See .+[\\/]openra\.log\.\Z", "", error))
+    return [*diagnostics, *history]
 
 
 def repeats_first_attempt(pair):
@@ -782,6 +805,11 @@ def verify_matrix(argv):
             if integrity == "verified":
                 detail += ", " + format_cutoff(result, provisional=status == "incomplete")
             print(f"{label}: {status} ({detail})")
+            for index, error in enumerate(prior_failures(pair), 1):
+                print(f"  Prior failure {index}: {error}")
+            first = pair.get("firstAttempt")
+            if isinstance(first, dict) and first.get("status") == "failed" and isinstance(first.get("error"), str):
+                print(f"  First attempt: {first['error']}")
             for attempt, archive in archives:
                 print(f"  {attempt}: verified, {format_cutoff(archive, provisional=True)}")
     if selected is not None and (missing := missing_matrix_pairs(selected, seen)):
@@ -1030,6 +1058,10 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
         source = args.retry_matrix.resolve()
         for entry, launch in zip(summary["pairs"], launches):
             history = source_attempts.get(launch, [])
+            diagnostics = [attempt for attempt in history if isinstance(attempt, str)]
+            if diagnostics:
+                entry["priorFailures"] = diagnostics
+            history = [attempt for attempt in history if isinstance(attempt, dict)]
             try:
                 for index, attempt in enumerate(history, 1):
                     folder = "source-attempt" if index == len(history) else f"earlier-attempt-{index:03}"
@@ -1057,15 +1089,24 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
         print(f"Recording {entry['map']} with seed {seed}.", flush=True)
         pair_args = argparse.Namespace(**(vars(args) | {"map": map_name, "seed": seed}))
         try:
-            passed, recordings = run_session(pair_args, session)
-            observations = [match["observation"] for match, _ in recordings]
-            if args.retry_timeout and any(observation["stopReason"] == "wall_timeout" for observation in observations):
-                entry["firstAttempt"] = {
-                    "directory": entry["directory"],
-                    "observations": observations,
-                    **export_matrix_pair(viewer, f"{entry['directory']}/first-attempt",
-                                         args.intervals, recordings, passed),
-                }
+            try:
+                passed, recordings = run_session(pair_args, session)
+            except MissingCheckpointTimeout as error:
+                if not args.retry_timeout:
+                    raise
+                recordings = None
+                entry["firstAttempt"] = {"status": "failed", "error": error.description}
+                print(error, file=sys.stderr, flush=True)
+            else:
+                observations = [match["observation"] for match, _ in recordings]
+                if args.retry_timeout and any(observation["stopReason"] == "wall_timeout" for observation in observations):
+                    entry["firstAttempt"] = {
+                        "directory": entry["directory"],
+                        "observations": observations,
+                        **export_matrix_pair(viewer, f"{entry['directory']}/first-attempt",
+                                             args.intervals, recordings, passed),
+                    }
+            if "firstAttempt" in entry:
                 retry = session / "retry"
                 try:
                     retry.mkdir()
@@ -1074,6 +1115,8 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
                     pair_args.timeout = args.retry_timeout
                     passed, recordings = run_session(pair_args, retry)
                 except RECORDING_ERRORS as error:
+                    if recordings is None:
+                        raise RuntimeError(f"Retry failed. {error}") from error
                     entry["retryError"] = str(error)
                     print(f"{entry['map']} seed {seed}: retry failed, retaining first-attempt logs. {error}",
                           file=sys.stderr, flush=True)

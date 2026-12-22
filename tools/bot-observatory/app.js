@@ -640,7 +640,8 @@ matrixFolder.addEventListener('change', async () => {
       throw new Error('Expected a version 1 matrix summary.');
     if (!summary.pairs.length)
       throw new Error('The matrix summary has no map and seed pairs.');
-    const {batchId} = summary;
+    const {batchId, retryOfSha256} = summary;
+    const resumedMatrix = typeof retryOfSha256 === 'string' && /^[0-9a-f]{64}$/.test(retryOfSha256);
     if (batchId !== undefined && (typeof batchId !== 'string' || batchId.length !== 32 ||
         !/^[0-9a-f]+$/.test(batchId)))
       throw new Error('Invalid batch identifier in the matrix summary.');
@@ -701,9 +702,14 @@ matrixFolder.addEventListener('change', async () => {
         const identity = addMatrixPair(attempt, map, label, files, controls);
         if (identity) declared.add(identity);
       }
+      const diagnostics = Array.isArray(entry.priorFailures)
+        ? entry.priorFailures.filter(error => typeof error === 'string' && error.trim()) : [];
+      for (const [index, error] of diagnostics.entries())
+        add({status: 'failed', seed: entry.seed, error}, 'Prior failure ' + (index + 1));
       const hasLogs = attempt => attempt?.status === 'incomplete' && Array.isArray(attempt.runs);
       const source = hasLogs(entry.sourceAttempt);
       const first = hasLogs(entry.firstAttempt);
+      const firstFailed = entry.firstAttempt?.status === 'failed' && typeof entry.firstAttempt.error === 'string';
       const retryFailed = typeof entry.retryError === 'string';
       const hasPairFiles = runs => Array.isArray(runs) && runs.length === 2 && runs.every(run => files.has(run?.log));
       const archivedFallback = retryFailed && first && hasPairFiles(entry.firstAttempt.runs) &&
@@ -718,9 +724,11 @@ matrixFolder.addEventListener('change', async () => {
       if (first && (!retryFailed || archivedFallback)) {
         add({...entry.firstAttempt, seed: entry.seed, retryError: entry.retryError}, 'First attempt');
       }
+      if (firstFailed)
+        add({status: 'failed', seed: entry.seed, error: entry.firstAttempt.error}, 'First attempt');
       if (!archivedFallback || entry.status !== 'incomplete') {
         const attempt = retryFailed && entry.status === 'incomplete' ? 'First attempt'
-          : source || first || earlier.length ? 'Retry' : '';
+          : source || first || firstFailed || earlier.length || resumedMatrix ? 'Retry' : '';
         add(entry, attempt);
       }
     }

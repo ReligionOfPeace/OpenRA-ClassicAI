@@ -291,14 +291,19 @@ matched by its log checksums. Otherwise it returns to the batch summary.
 When a first attack was unobserved, the picker and the offline verifier
 list the shared production cutoff if both logs cover production. A failed pair leaves its
 logs in place, and the remaining pairs still run. Add `--retry-timeout` with a value greater than `--timeout` to
-retry once when a log records a wall-clock timeout. The runner keeps the
-original attempt in the portable viewer folder and records its endpoints
+retry once after a wall-clock timeout, including when a run times out before
+writing its first checkpoint. In that case, the batch results show the first
+attempt's timeout without a cutoff. The original engine output remains in
+the run directory. If both first-attempt logs are available, the runner keeps
+them in the portable viewer folder and records their endpoints
 and checksums in the summary. While the retry is running, you can open the
 first attempt and inspect its provisional cutoff. When both attempts have
 logs, use **First attempt** and **Retry** in the same picker to switch between
 them. The offline verifier checks the archived first-attempt logs too. If the retry fails
 before it can produce a pair, the viewer export retains the two original logs
-as incomplete and the summary records the retry error. The command exits
+as incomplete and the summary records the retry error. When the first attempt
+had no checkpoint and the retry fails, the pair is marked failed and both
+diagnostics remain in the summary. The command exits
 nonzero if any pair still fails or stops unexpectedly.
 
 ### Retry unfinished entries
@@ -307,6 +312,8 @@ Point the runner at a saved matrix's viewer folder to create a fresh batch
 containing only unfinished pairs. The retry keeps the source map and seed
 combinations, recorded bot style, bot intervals, difficulty, opponent, random stream,
 and tick limit.
+The viewer labels the resumed pair **Retry**, including when the source
+contains only a failure diagnostic and has no pair to archive.
 The source wall-clock limit and platform are used by default. Pass
 `--timeout` to give slow matches more time.
 
@@ -325,7 +332,10 @@ cutoffs in one folder. When resuming an interrupted or incomplete retry,
 the latest inspectable attempt becomes **Source attempt**. Older verified
 attempts appear first as **Earlier attempt 1**, **Earlier attempt 2**, and
 so on. The runner skips missing or damaged source logs and can still
-retry the pair. The offline verifier checks every copied attempt.
+retry the pair. Failure messages from earlier runs remain visible as
+**Prior failure** rows even when they have no recording. The original
+engine log paths stay in their source manifests. The text report from
+the offline verifier lists these messages and checks every copied recording.
 If the source records a checkpoint interval, the retry uses it unless
 `--checkpoint-ticks` supplies a new request.
 

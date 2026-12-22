@@ -608,6 +608,73 @@ test('the first attempt is selectable during a retry and opens beside the final 
   assert.match(ui.byId('matrix-status').contents, /Source attempt.*Incomplete pair/);
 });
 
+test('a timeout before the first checkpoint retains a diagnostic and announces its recovered pair', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const selector = ui.byId('matrix-pair');
+  const rows = () => ui.byId('matrix-rows').children;
+  const firstAttempt = {status: 'failed', error: 'The 2-tick run timed out before writing a checkpoint.'};
+  const pending = {map: 'blitz.oramap', seed: 42, status: 'running', firstAttempt};
+  const a = ui.sample();
+  a.setup.timestepMs = 40;
+  const b = {...a, setup: {...a.setup, botTickInterval: 4}};
+  const record = (log, run) => ({
+    log, interval: run.setup.botTickInterval, observation: run.observation,
+    firstAttackTick: 1800, firstAttackMs: 72000,
+    sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex'),
+  });
+  const recorded = {...pending, status: 'completed', runs: [record('a.json', a), record('b.json', b)],
+    commonFollowUpMs: 28000, commonProductionMs: 100000};
+
+  async function refresh(entry, files = [], source = {}) {
+    folder.files = [matrixFile('summary.json', {version: 1, pairs: [entry], ...source}), ...files];
+    await folder.listeners.get('change')();
+  }
+
+  await refresh(pending);
+  assert.equal(rows().length, 2);
+  assert.match(rows()[0].children[0].contents, /First attempt/);
+  assert.match(rows()[0].children[2].contents, /timed out before writing a checkpoint/);
+  assert.equal(rows()[0].children.at(-1).children.length, 0);
+  assert.match(rows()[1].children[0].contents, /Retry/);
+  assert.equal(selector.children.length, 1);
+
+  await refresh({...pending, status: 'failed', error: 'Retry failed. The 4-tick run timed out.'});
+  assert.match(rows()[1].children[2].contents, /Retry failed/);
+  assert.equal(selector.children.length, 1);
+
+  await refresh(recorded, [matrixFile('a.json', a), matrixFile('b.json', b)]);
+  assert.equal(rows().length, 2);
+  assert.equal(selector.children.length, 2);
+  assert.match(selector.contents, /Retry/);
+  assert.equal(ui.byId('matrix-updates').contents, '1 new recorded pair available.');
+  const cutoff = rows()[1].children.at(-1).children[0];
+  await cutoff.listeners.get('click')();
+  assert.match(ui.byId('matrix-status').contents, /Retry.*Log checksums verified/);
+  assert.equal(ui.byId('economy-position').value, '100.00');
+
+  const resumed = {...recorded};
+  delete resumed.firstAttempt;
+  await refresh(resumed, [matrixFile('a.json', a), matrixFile('b.json', b)],
+    {retryOfSha256: 'b'.repeat(64)});
+  assert.equal(rows().length, 1);
+  assert.match(rows()[0].children[0].contents, /Retry/);
+  assert.match(ui.byId('matrix-status').contents, /Retry.*Log checksums verified/);
+
+  resumed.priorFailures = [firstAttempt.error, null, 'Retry failed before writing a checkpoint.'];
+  await refresh(resumed, [matrixFile('a.json', a), matrixFile('b.json', b)],
+    {retryOfSha256: 'c'.repeat(64)});
+  assert.equal(rows().length, 3);
+  for (const [index, message] of [[0, firstAttempt.error], [1, resumed.priorFailures[2]]]) {
+    assert.match(rows()[index].children[0].contents, new RegExp('Prior failure ' + (index + 1)));
+    assert.equal(rows()[index].children.at(-1).children.length, 0);
+    assert.ok(rows()[index].children[2].contents.includes(message));
+  }
+  assert.match(rows()[2].children[0].contents, /Retry/);
+  assert.equal(selector.children.length, 2);
+  assert.match(ui.byId('matrix-status').contents, /Retry.*Log checksums verified/);
+});
+
 test('related batches announce newly recorded pairs without a selection', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');

@@ -9,6 +9,7 @@ import os
 import runpy
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -588,6 +589,92 @@ class MatrixTests(unittest.TestCase):
             self.assertTrue((manifest.parents[1] / "pair-001/interval-4/match-test.json").is_file())
             self.assertTrue((manifest.parents[1] / "pair-001/retry/interval-4/match-test.json").is_file())
 
+    def test_wall_timeout_without_checkpoint_is_distinct_from_bad_recordings(self):
+        timeout_error = runner["MissingCheckpointTimeout"]
+        cases = (
+            (True, (), timeout_error),
+            (False, (), RuntimeError),
+            (True, ("match-" + "a" * 32 + " 1.json",), RuntimeError),
+            (True, ("match-a.json", "match-b.json"), RuntimeError),
+            (True, ("match-a.json",), ValueError),
+        )
+        for timed_out, names, expected in cases:
+            with self.subTest(timed_out=timed_out, names=names), TemporaryDirectory() as directory:
+                root = Path(directory)
+                args = Namespace(benchmark=False, content=root, engine=root, seed=42, max_ticks=300,
+                                 isolate_bot_random=False, stop_at_objectives=False, checkpoint_ticks=250,
+                                 dotnet="dotnet", platform=None, timeout=1)
+                profile = runner["MatchProfile"]("", "blitz.oramap", "normal/russia/2")
+                process = MagicMock()
+                process.__enter__.return_value = process
+                process.returncode = -15 if timed_out else 0
+                process.poll.return_value = process.returncode
+                if timed_out:
+                    process.wait.side_effect = subprocess.TimeoutExpired("OpenRA", 1)
+
+                def open_engine(*unused_args, **unused_kwargs):
+                    for name in names:
+                        (root / "interval-2" / name).write_bytes(b"invalid JSON")
+                    return process
+
+                with patch("subprocess.Popen", side_effect=open_engine), redirect_stdout(io.StringIO()):
+                    with self.assertRaises(expected) as error:
+                        runner["run_match"](args, root, 2, profile)
+                self.assertIs(type(error.exception), expected)
+
+    def test_matrix_retries_without_a_checkpoint_and_records_both_outcomes(self):
+        runner_matrix = runner["run_matrix"]
+        for retry_timeout, retry_fails in ((None, False), (200, False), (200, True)):
+            with self.subTest(retry_timeout=retry_timeout, retry_fails=retry_fails), TemporaryDirectory() as directory:
+                root = Path(directory)
+                args = Namespace(
+                    engine=root, output=root, seed=42, seeds=[42], maps=["warwind.oramap"], map=None,
+                    intervals=[2, 4], max_ticks=300, timeout=120, retry_timeout=retry_timeout,
+                    opponent="normal", benchmark=False, bot="rush", difficulty="classic-normal",
+                    isolate_bot_random=True, stop_at_objectives=False, platform=None, checkpoint_ticks=250,
+                )
+                calls = []
+
+                def run_case(pair, session):
+                    calls.append(pair.timeout)
+                    if session.name != "retry":
+                        raise runner["MissingCheckpointTimeout"](2, session / "interval-2/openra.log")
+
+                    manifest, = root.glob("matrix-*/viewer/summary.json")
+                    published, = json.loads(manifest.read_bytes())["pairs"]
+                    self.assertEqual(published["status"], "running")
+                    self.assertEqual(published["firstAttempt"], {
+                        "status": "failed", "error": "The 2-tick run timed out before writing a checkpoint.",
+                    })
+                    self.assertNotIn("runs", published)
+                    if retry_fails:
+                        raise runner["MissingCheckpointTimeout"](4, session / "interval-4/openra.log")
+
+                    recordings = []
+                    for interval, attack in ((2, 100), (4, 200)):
+                        run = match(attack, 300)
+                        run["setup"].update(mapUid="a" * 40, seed=42, botTickInterval=interval,
+                                            botRandomSeed=-43, opponent="normal/russia/2")
+                        run["observation"].update(exact=True, tickLimit=300)
+                        recordings.append(write_test_recording(session / f"interval-{interval}", run))
+                    return True, recordings
+
+                with patch.dict(runner_matrix.__globals__, {"run_session": run_case}), \
+                        redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    self.assertEqual(runner_matrix(args), int(not retry_timeout or retry_fails))
+                manifest, = root.glob("matrix-*/viewer/summary.json")
+                result, = json.loads(manifest.read_bytes())["pairs"]
+                self.assertEqual(calls, [120, 200] if retry_timeout else [120])
+                self.assertEqual("firstAttempt" in result, bool(retry_timeout))
+                self.assertFalse(list(manifest.parent.glob("pair-001/first-attempt/*")))
+                if retry_timeout and not retry_fails:
+                    self.assertEqual(result["status"], "completed")
+                    self.assertEqual(len(result["runs"]), 2)
+                else:
+                    self.assertEqual(result["status"], "failed")
+                    self.assertNotIn("runs", result)
+                    self.assertIn("4-tick run timed out" if retry_fails else "2-tick run timed out", result["error"])
+
     def test_failed_retry_keeps_the_first_attempt_available_in_the_viewer(self):
         runner_matrix = runner["run_matrix"]
         with TemporaryDirectory() as directory:
@@ -1158,6 +1245,33 @@ class MatrixVerificationTests(unittest.TestCase):
             for original_log, copied_log in zip(before["runs"], after["runs"]):
                 self.assertEqual((self.viewer / original_log["log"]).read_bytes(),
                                  (viewer / copied_log["log"]).read_bytes())
+
+    def test_manual_resume_keeps_logless_failures_through_the_retry_chain(self):
+        first = "The 2-tick run timed out before writing a checkpoint."
+        second = "Retry failed. The 4-tick run timed out before writing a checkpoint."
+        self.pair.update(status="failed", firstAttempt={"status": "failed", "error": first},
+                         error=second + r" See C:\OpenRA runs\interval-4\openra.log.")
+        del self.pair["runs"]
+        manifest = self.viewer / "summary.json"
+        manifest.write_text(json.dumps(self.summary), encoding="utf-8")
+        original = manifest.read_bytes()
+
+        viewer, summary = self.interrupt_retry(run_session=Mock(side_effect=KeyboardInterrupt))
+        entry, = summary["pairs"]
+        self.assertEqual(entry["priorFailures"], [first, second])
+        self.assertNotIn("sourceAttempt", entry)
+        self.assertEqual(list(viewer.iterdir()), [viewer / "summary.json"])
+        self.assertEqual(manifest.read_bytes(), original)
+
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--verify-matrix", str(viewer)]), 1)
+        self.assertEqual(output.getvalue().splitlines()[1:], [
+            f"  Prior failure 1: {first}",
+            f"  Prior failure 2: {second}",
+        ])
+        options = Namespace(retry_matrix=viewer, timeout=None, platform=None, checkpoint_ticks=None)
+        launches, _, histories = runner["prepare_matrix_retry"](options)
+        self.assertEqual(histories[launches[0]], [first, second])
 
     def test_interruption_during_archiving_keeps_a_readable_manifest(self):
         self.arrange_retry_history()
