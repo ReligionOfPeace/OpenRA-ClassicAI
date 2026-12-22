@@ -521,6 +521,11 @@ function matrixPairIdentity({entry, map}) {
     ? JSON.stringify([map, entry.seed, entry.status, ...hashes]) : null;
 }
 
+function matrixPairReference(pair) {
+  const identity = pair && matrixPairIdentity(pair);
+  return identity ? {identity, paths: pair.entry.runs.map(record => record.log)} : null;
+}
+
 function sameMatrixBatch(previous, current) {
   if (previous.controlsKey !== current.controlsKey) return false;
   if (previous.batchId && current.batchId) return previous.batchId === current.batchId;
@@ -692,12 +697,12 @@ matrixFolder.addEventListener('change', async () => {
 
     const focus = document.activeElement?.dataset;
     const focusedPair = matrixPairs[Number(focus?.matrixPair)];
-    const focusIdentity = focusedPair && matrixPairIdentity(focusedPair);
+    const focusReference = matrixPairReference(focusedPair);
     const opening = pendingMatrixOpen;
-    const openingIdentity = opening && globalThis.crypto?.subtle ? matrixPairIdentity(opening.pair) : null;
+    const openingReference = opening && globalThis.crypto?.subtle ? matrixPairReference(opening.pair) : null;
     const verified = activeMatrixPair?.checksumsVerified;
     const restore = verified && (opening || matrixPair.value === activeMatrixPair.value)
-      ? {identity: matrixPairIdentity(activeMatrixPair), origin: matrixCutoffOrigin} : pendingMatrixRestore;
+      ? {reference: matrixPairReference(activeMatrixPair), origin: matrixCutoffOrigin} : pendingMatrixRestore;
     ++matrixVersion;
     pendingMatrixOpen = null;
     setActiveMatrixPair(null);
@@ -765,26 +770,32 @@ matrixFolder.addEventListener('change', async () => {
 
     const identities = matrixPairs.map(matrixPairIdentity);
     updateMatrixNotice(batchId, controls, pairKeys, maps, declared, identities);
-    if (!focusedPair && !openingIdentity && !restore?.identity) return;
-    const matchingPair = identity => {
-      if (!identity) return null;
-      const first = identities.indexOf(identity);
-      return first >= 0 && first === identities.lastIndexOf(identity) ? matrixPairs[first] : null;
+    if (!focusedPair && !openingReference && !restore?.reference) return;
+    const matchingPair = reference => {
+      if (!reference) return null;
+      const matches = matrixPairs.filter((_, index) => identities[index] === reference.identity);
+      if (matches.length === 1) return matches[0];
+
+      // Identical recordings can be listed as separate archives. Use their paths
+      // to restore the same row when the verified bytes alone cannot identify it.
+      const samePaths = matches.filter(pair =>
+        pair.entry.runs.every((record, index) => record.log === reference.paths[index]));
+      return samePaths.length === 1 ? samePaths[0] : null;
     };
     if (focusedPair) {
-      const replacement = matchingPair(focusIdentity);
+      const replacement = matchingPair(focusReference);
       const target = replacement && !replacement.row.hidden
         ? replacement.cutoffs[focus.matrixCutoff] ?? replacement.button : matrixSummary;
       focusMatrixAction(target);
     }
-    const openPair = matchingPair(openingIdentity);
+    const openPair = matchingPair(openingReference);
     if (openPair) {
       await openMatrixPair(openPair, opening.kind, restore);
       return;
     }
-    if (restore?.identity) {
+    if (restore?.reference) {
       setMatrixRestore(restore);
-      const pair = matchingPair(restore.identity);
+      const pair = matchingPair(restore.reference);
       if (pair) {
         matrixPair.value = pair.value;
         if (await loadMatrixPair(true) && activeMatrixPair === pair)

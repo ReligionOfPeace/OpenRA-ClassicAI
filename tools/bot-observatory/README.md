@@ -357,7 +357,9 @@ interrupted copy is also reported when it contains a verified archive that
 the next resume can recover. In the viewer, open the original interrupted
 folder and look for **Copied archive**. Its cutoff is available once both
 files pass checksum and match checks. The archive stays provisional and
-can be inspected before another run starts.
+can be inspected before another run starts. If two archive rows contain
+identical logs, refreshing preserves the selected comparison and cutoff
+focus when the original log paths still identify its row.
 
 ```sh
 python3 tools/bot-observatory/run-pair.py --verify-matrix ./observatory-runs/matrix-EXAMPLE/viewer
