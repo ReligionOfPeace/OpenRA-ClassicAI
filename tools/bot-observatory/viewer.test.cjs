@@ -1061,7 +1061,7 @@ test('a failed retry keeps the archived comparison when the fallback export is m
     })),
   };
   const entry = {
-    ...firstAttempt, map: 'warwind.oramap', seed: 42, firstAttempt, retryError: 'Launch failed',
+    ...firstAttempt, map: 'warwind.oramap', seed: 42, firstAttempt, retryError: 'Launch failed. See /private/run/retry/openra.log.',
     runs: firstAttempt.runs.map((run, index) => ({...run, log: `pair/${index}.json`})),
   };
   folder.files = [
@@ -1073,6 +1073,10 @@ test('a failed retry keeps the archived comparison when the fallback export is m
     await folder.listeners.get('change')();
     assert.equal(selector.children.length, 2);
     assert.match(selector.contents, /First attempt · Incomplete · 28\.00 s provisional cutoff/);
+    const rows = ui.byId('matrix-rows').children;
+    assert.match(rows[0].children[2].contents, /Launch failed\./);
+    assert.doesNotMatch(rows[0].children[2].contents, /openra\.log/);
+    if (status === 'failed') assert.doesNotMatch(rows[1].children[2].contents, /Launch failed/);
     selector.value = '0';
     await selector.listeners.get('change')();
     assert.match(ui.byId('matrix-status').contents, /Retry failed.*Loaded 0.json and 1.json/);

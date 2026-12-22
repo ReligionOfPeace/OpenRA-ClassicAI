@@ -301,9 +301,10 @@ first attempt and inspect its provisional cutoff. When both attempts have
 logs, use **First attempt** and **Retry** in the same picker to switch between
 them. The offline verifier checks the archived first-attempt logs too. If the retry fails
 before it can produce a pair, the viewer export retains the two original logs
-as incomplete and the summary records the retry error. When the first attempt
-had no checkpoint and the retry fails, the pair is marked failed and both
-diagnostics remain in the summary. The command exits
+as incomplete. The viewer and text verifier show the retry error alongside
+that provisional comparison. When the first attempt had no checkpoint and
+the retry fails, the pair is marked failed and both diagnostics remain in the
+summary. The command exits
 nonzero if any pair still fails or stops unexpectedly.
 
 ### Retry unfinished entries
@@ -333,7 +334,8 @@ the latest inspectable attempt becomes **Source attempt**. Older verified
 attempts appear first as **Earlier attempt 1**, **Earlier attempt 2**, and
 so on. The runner skips missing or damaged source logs and can still
 retry the pair. Failure messages from earlier runs remain visible as
-**Prior failure** rows even when they have no recording. The original
+**Prior failure** rows even when they have no recording, including when a
+failed automatic retry fell back to the first attempt's logs. The original
 engine log paths stay in their source manifests. The text report from
 the offline verifier lists these messages and checks every copied recording.
 If the source records a checkpoint interval, the retry uses it unless

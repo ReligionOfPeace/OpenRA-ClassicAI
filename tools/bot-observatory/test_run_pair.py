@@ -833,7 +833,12 @@ class MatrixVerificationTests(unittest.TestCase):
     def test_production_csv_reports_fallback_only_once(self):
         first = self.timeout_attempt("first", 290)
         first["observations"] = [record["observation"] for record in first["runs"]]
-        self.pair.update(first, firstAttempt=first, retryError="Client failed to start.")
+        retry_error = r"Client failed to start. See C:\OpenRA runs\retry\openra.log."
+        self.pair.update(first, firstAttempt=first, retryError=retry_error)
+        code, output, errors = self.verify()
+        self.assertEqual((code, errors), (1, ""))
+        self.assertIn("  Retry failed. Client failed to start.\n", output)
+        self.assertNotIn("OpenRA runs", output)
         code, output, errors = self.verify("--production-csv")
         self.assertEqual((code, errors), (1, ""))
         self.assertEqual([row["attempt"] for row in csv.DictReader(io.StringIO(output))],
@@ -1312,11 +1317,12 @@ class MatrixVerificationTests(unittest.TestCase):
             copied = {**record, "log": "fallback/" + Path(record["log"]).name}
             self.write_log(copied, original_log)
             fallback["runs"].append(copied)
-        self.pair.update(fallback, retryError="Client failed to start.")
+        retry_error = r"Client failed to start. See C:\OpenRA runs\retry\openra.log."
+        self.pair.update(fallback, retryError=retry_error)
         self.assertEqual(self.verify()[0], 1)
         with redirect_stderr(io.StringIO()):
             _, _, recovered = runner["prepare_matrix_retry"](options)
-        self.assertEqual(recovered[launches[0]], [source, first])
+        self.assertEqual(recovered[launches[0]], ["Retry failed. Client failed to start.", source, first])
 
     def test_rejects_invalid_optional_batch_identifier(self):
         self.assertEqual(self.verify()[0], 0)

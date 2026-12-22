@@ -628,6 +628,13 @@ def prior_failures(pair):
     return [error for error in failures if isinstance(error, str) and error.strip()]
 
 
+def portable_failure(error):
+    if not isinstance(error, str) or not error.strip():
+        return ""
+    # Original engine log paths belong to the source manifest.
+    return re.sub(r" See .+[\\/]openra\.log\.\Z", "", error.strip())
+
+
 def retry_history(viewer, summary, pair):
     earlier = pair.get("earlierAttempts", [])
     if not isinstance(earlier, list):
@@ -651,13 +658,15 @@ def retry_history(viewer, summary, pair):
             history[-2] is pair.get("firstAttempt") and repeats_first_attempt(pair)):
         history.pop()
     diagnostics = prior_failures(pair)
-    for attempt in (pair.get("firstAttempt"), pair):
-        if isinstance(attempt, dict) and attempt.get("status") == "failed":
-            error = attempt.get("error")
-            if isinstance(error, str) and error.strip():
-                # Keep the original log path in the source manifest. It is not
-                # usable from a copied viewer folder.
-                diagnostics.append(re.sub(r" See .+[\\/]openra\.log\.\Z", "", error))
+    first = pair.get("firstAttempt")
+    if isinstance(first, dict) and first.get("status") == "failed":
+        if error := portable_failure(first.get("error")):
+            diagnostics.append(error)
+    if error := portable_failure(pair.get("retryError")):
+        diagnostics.append(f"Retry failed. {error}")
+    if pair.get("status") == "failed":
+        if error := portable_failure(pair.get("error")):
+            diagnostics.append(error)
     return [*diagnostics, *history]
 
 
@@ -810,6 +819,10 @@ def verify_matrix(argv):
             first = pair.get("firstAttempt")
             if isinstance(first, dict) and first.get("status") == "failed" and isinstance(first.get("error"), str):
                 print(f"  First attempt: {first['error']}")
+            if error := portable_failure(pair.get("retryError")):
+                print(f"  Retry failed. {error}")
+            if status == "failed" and (error := portable_failure(pair.get("error"))):
+                print(f"  Failed attempt: {error}")
             for attempt, archive in archives:
                 print(f"  {attempt}: verified, {format_cutoff(archive, provisional=True)}")
     if selected is not None and (missing := missing_matrix_pairs(selected, seen)):
