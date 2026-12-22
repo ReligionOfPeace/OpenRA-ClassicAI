@@ -1123,6 +1123,91 @@ test('a copied archive gets a cutoff only when both logs verify and keeps focus 
   assert.equal(ui.byId('economy-time').value, '101.00');
 });
 
+function copyArchiveTo(archive, folder) {
+  const runs = archive.entry.runs.map(record => ({
+    ...record, log: `pair-001/${folder}/interval-${record.interval}.json`,
+  }));
+  return {entry: {...archive.entry, runs}, files: archive.files.map((file, index) => ({
+    ...file, webkitRelativePath: 'matrix-test/' + runs[index].log,
+  }))};
+}
+
+test('refresh resolves identical archives by their paths and leaves unresolved copies unselected', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const select = ui.byId('matrix-pair');
+  const rows = ui.byId('matrix-rows');
+  const {earlier, copied, pair, manifest} = copiedArchiveFixture(ui);
+  const duplicate = copyArchiveTo(copied, 'earlier-attempt-002');
+  const relocated = copyArchiveTo(copied, 'earlier-attempt-003');
+  const cutoff = index => rows.children[index].children.at(-1).children[0];
+  async function refresh(entry, ...recordings) {
+    folder.files = [manifest(entry), ...recordings.flatMap(recording => recording.files)];
+    await folder.listeners.get('change')();
+  }
+
+  await refresh(pair, earlier, copied);
+  await cutoff(1).listeners.get('click')();
+  assert.equal(ui.byId('economy-time').value, '101.00');
+  ui.focus(cutoff(1));
+
+  const published = {...pair, pendingArchive: undefined, earlierAttempts: [earlier.entry, duplicate.entry],
+    sourceAttempt: copied.entry};
+  await refresh(published, earlier, duplicate, copied);
+  assert.equal(select.value, '2');
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.ok(cutoff(2).focused);
+  assert.ok(!cutoff(1).focused);
+  assert.equal(ui.byId('economy-time').value, '101.00');
+  assert.equal(ui.byId('matrix-updates').contents, '');
+
+  ui.focus(cutoff(2));
+  const moved = {...published, sourceAttempt: relocated.entry};
+  await refresh(moved, earlier, duplicate, relocated);
+  assert.equal(select.value, '');
+  assert.match(ui.byId('matrix-status').contents, /previous comparison is still shown/);
+  assert.equal(ui.byId('economy-time').value, '101.00');
+  assert.ok(ui.byId('matrix-summary').focused);
+
+  const single = {...moved, earlierAttempts: [earlier.entry]};
+  await refresh(single, earlier, relocated);
+  assert.equal(select.value, '1');
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.equal(ui.byId('economy-time').value, '101.00');
+});
+
+test('an in-flight cutoff follows the same paths when an identical archive appears', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const rows = ui.byId('matrix-rows');
+  const {copied, pair, manifest} = copiedArchiveFixture(ui);
+  let markStarted;
+  let releaseRead;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const release = new Promise(resolve => { releaseRead = resolve; });
+  const delayed = {...copied.files[0], arrayBuffer: async () => {
+    markStarted();
+    await release;
+    return copied.files[0].arrayBuffer();
+  }};
+  const original = {...pair, sourceAttempt: copied.entry, pendingArchive: undefined};
+  folder.files = [manifest(original), delayed, copied.files[1]];
+  await folder.listeners.get('change')();
+  const firstRequest = rows.children[0].children.at(-1).children[0].listeners.get('click')();
+  await started;
+
+  const duplicate = copyArchiveTo(copied, 'earlier-attempt-002');
+  folder.files = [manifest({...original, earlierAttempts: [duplicate.entry]}), ...duplicate.files, ...copied.files];
+  await folder.listeners.get('change')();
+  releaseRead();
+  await firstRequest;
+
+  assert.equal(ui.byId('matrix-pair').value, '1');
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+  assert.equal(ui.byId('economy-time').value, '101.00');
+  assert.ok(ui.byId('economy-title').focused);
+});
+
 test('a slow archive check cannot replace a newer folder and disabled crypto offers no copied cutoff', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');
