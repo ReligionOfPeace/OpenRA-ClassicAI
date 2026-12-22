@@ -1043,6 +1043,117 @@ test('earlier attempts stay ordered and keep their own cutoff after repeated res
   assert.match(ui.byId('matrix-rows').contents, /Earlier attempt 1/);
 });
 
+function copiedArchiveFixture(ui) {
+  const attempt = (directory, tick) => {
+    const observation = {observedThroughTick: tick, tickLimit: 2800, stopReason: 'wall_timeout', exact: false};
+    const matches = [2, 4].map(botTickInterval => {
+      const run = ui.sample();
+      return {...run, setup: {...run.setup, timestepMs: 40, botTickInterval}, observation};
+    });
+    const runs = matches.map(run => {
+      const {botTickInterval: interval, mapUid} = run.setup;
+      return {log: `pair-001/${directory}/interval-${interval}.json`, interval, mapUid, observation,
+        firstAttackTick: 1800, firstAttackMs: 72000,
+        sha256: createHash('sha256').update(JSON.stringify(run)).digest('hex')};
+    });
+    return {entry: {status: 'incomplete', commonFollowUpMs: (tick - 1800) * 40, commonProductionMs: tick * 40, runs},
+      files: runs.map((record, index) => matrixFile(record.log, matches[index]))};
+  };
+  const earlier = attempt('earlier-attempt-001', 2500);
+  const copied = attempt('source-attempt', 2525);
+  const pair = {map: 'warwind.oramap', directory: 'pair-001', seed: 42, status: 'pending',
+    sourceAttempt: earlier.entry, pendingArchive: copied.entry};
+  const manifest = entry => matrixFile('summary.json', {
+    version: 1, batchId: '4'.repeat(32), intervals: [2, 4], pairs: [entry],
+  });
+  return {earlier, copied, pair, manifest};
+}
+
+test('a copied archive gets a cutoff only when both logs verify and keeps focus when published', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const select = ui.byId('matrix-pair');
+  const rows = ui.byId('matrix-rows');
+  const {earlier, copied, pair, manifest} = copiedArchiveFixture(ui);
+  folder.files = [manifest(pair), ...earlier.files, copied.files[0]];
+  await folder.listeners.get('change')();
+  assert.equal(select.children.length, 2);
+  assert.match(rows.contents, /Both copied logs are needed/);
+  await rows.children[0].children.at(-1).children[0].listeners.get('click')();
+  assert.equal(ui.byId('economy-time').value, '100.00');
+
+  const bad = matrixFile(copied.entry.runs[1].log, {});
+  folder.files = [manifest(pair), ...earlier.files, copied.files[0], bad];
+  await folder.listeners.get('change')();
+  assert.equal(select.children.length, 2);
+  assert.match(rows.contents, /SHA-256 checksum differs/);
+  assert.equal(ui.byId('economy-time').value, '100.00');
+  assert.match(ui.byId('matrix-status').contents, /Source attempt.*Log checksums verified/);
+
+  for (const [pendingArchive, report] of [
+    [{...copied.entry, commonProductionMs: 0}, /shared production cutoff differs/],
+    [{...copied.entry, runs: copied.entry.runs.map(record => ({
+      ...record, log: record.log.replace('pair-001/', 'pair-002/'),
+    }))}, /Copied archive paths do not match this pair/],
+  ]) {
+    folder.files = [manifest({...pair, pendingArchive}), ...earlier.files, ...copied.files];
+    await folder.listeners.get('change')();
+    assert.equal(select.children.length, 2);
+    assert.match(rows.contents, report);
+    assert.equal(ui.byId('economy-time').value, '100.00');
+  }
+
+  folder.files = [manifest(pair), ...earlier.files, ...copied.files];
+  await folder.listeners.get('change')();
+  assert.equal(select.children.length, 3);
+  assert.match(select.children[2].contents, /Copied archive.*29\.00 s provisional cutoff/);
+  assert.equal(ui.byId('matrix-updates').contents, '1 new recorded pair available.');
+  const copiedLink = rows.children[1].children.at(-1).children[0];
+  await copiedLink.listeners.get('click')();
+  assert.equal(ui.byId('economy-time').value, '101.00');
+  ui.focus(copiedLink);
+
+  const published = {...pair, earlierAttempts: [earlier.entry], sourceAttempt: copied.entry};
+  folder.files = [manifest(published), ...earlier.files, ...copied.files];
+  await folder.listeners.get('change')();
+  assert.equal(select.children.length, 3);
+  assert.doesNotMatch(rows.contents, /Copied archive/);
+  assert.match(rows.children[1].contents, /Source attempt/);
+  assert.ok(rows.children[1].children.at(-1).children[0].focused);
+  assert.equal(ui.byId('economy-time').value, '101.00');
+});
+
+test('a slow archive check cannot replace a newer folder and disabled crypto offers no copied cutoff', async () => {
+  const ui = viewer();
+  const folder = ui.byId('matrix-folder');
+  const {earlier, copied, pair, manifest} = copiedArchiveFixture(ui);
+  let release;
+  let started;
+  const began = new Promise(resolve => { started = resolve; });
+  const delayed = {...copied.files[1], arrayBuffer: async () => {
+    started();
+    await new Promise(resolve => { release = resolve; });
+    return copied.files[1].arrayBuffer();
+  }};
+  folder.files = [manifest(pair), ...earlier.files, copied.files[0], delayed];
+  const olderImport = folder.listeners.get('change')();
+  await began;
+  const latest = {...pair, seed: 43, sourceAttempt: undefined, pendingArchive: undefined};
+  folder.files = [manifest(latest)];
+  await folder.listeners.get('change')();
+  release();
+  await olderImport;
+  assert.match(ui.byId('matrix-rows').contents, /43/);
+  assert.doesNotMatch(ui.byId('matrix-rows').contents, /Copied archive/);
+
+  const unsupported = viewer(null);
+  const target = unsupported.byId('matrix-folder');
+  target.files = [manifest(pair), ...earlier.files, ...copied.files];
+  await target.listeners.get('change')();
+  assert.equal(unsupported.byId('matrix-pair').children.length, 2);
+  assert.match(unsupported.byId('matrix-rows').contents, /Checksum verification is unavailable/);
+});
+
 test('a failed retry keeps the archived comparison when the fallback export is missing', async () => {
   const ui = viewer();
   const folder = ui.byId('matrix-folder');

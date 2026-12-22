@@ -354,7 +354,10 @@ content. It checks the log hashes and recorded controls and recalculates
 first attack times and shared cutoffs from the saved observations. The text
 report lists each verified archived attempt and its provisional cutoff. An
 interrupted copy is also reported when it contains a verified archive that
-the next resume can recover.
+the next resume can recover. In the viewer, open the original interrupted
+folder and look for **Copied archive**. Its cutoff is available once both
+files pass checksum and match checks. The archive stays provisional and
+can be inspected before another run starts.
 
 ```sh
 python3 tools/bot-observatory/run-pair.py --verify-matrix ./observatory-runs/matrix-EXAMPLE/viewer
