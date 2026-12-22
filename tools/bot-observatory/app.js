@@ -405,7 +405,11 @@ function renderBatchRow(entry, map, available, attempt) {
     ? 'Missing logs' : matrixStates.get(entry.status) ?? 'Unknown status';
   const statusCell = cell(row, 'td', status);
   if (typeof entry.error === 'string') cell(statusCell, 'small', entry.error);
-  if (typeof entry.retryError === 'string') cell(statusCell, 'small', 'Retry failed. Showing the first attempt.');
+  if (typeof entry.retryError === 'string') {
+    const detail = entry.retryError.trim().replace(/ See .+[\\/]openra\.log\.$/, '');
+    cell(statusCell, 'small', available ? 'Retry failed. Showing the first attempt.' : 'Retry failed.');
+    if (detail) cell(statusCell, 'small', detail);
+  }
   const orders = Array.isArray(entry.runs) && entry.runs.length === 2
     ? entry.runs.map(run => Number.isSafeInteger(run?.interval) && run.interval > 0
       ? run.interval + ' ticks · ' + (matrixTime(run.firstAttackMs) || 'unobserved') : '—')
@@ -729,7 +733,7 @@ matrixFolder.addEventListener('change', async () => {
       if (!archivedFallback || entry.status !== 'incomplete') {
         const attempt = retryFailed && entry.status === 'incomplete' ? 'First attempt'
           : source || first || firstFailed || earlier.length || resumedMatrix ? 'Retry' : '';
-        add(entry, attempt);
+        add({...entry, retryError: archivedFallback ? undefined : entry.retryError}, attempt);
       }
     }
     matrixPair.value = '';

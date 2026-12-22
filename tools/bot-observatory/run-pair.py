@@ -628,6 +628,13 @@ def prior_failures(pair):
     return [error for error in failures if isinstance(error, str) and error.strip()]
 
 
+def portable_failure(error):
+    if not isinstance(error, str) or not error.strip():
+        return ""
+    # Original engine log paths belong to the source manifest.
+    return re.sub(r" See .+[\\/]openra\.log\.\Z", "", error.strip())
+
+
 def retry_history(viewer, summary, pair):
     earlier = pair.get("earlierAttempts", [])
     if not isinstance(earlier, list):
@@ -651,13 +658,15 @@ def retry_history(viewer, summary, pair):
             history[-2] is pair.get("firstAttempt") and repeats_first_attempt(pair)):
         history.pop()
     diagnostics = prior_failures(pair)
-    for attempt in (pair.get("firstAttempt"), pair):
-        if isinstance(attempt, dict) and attempt.get("status") == "failed":
-            error = attempt.get("error")
-            if isinstance(error, str) and error.strip():
-                # Keep the original log path in the source manifest. It is not
-                # usable from a copied viewer folder.
-                diagnostics.append(re.sub(r" See .+[\\/]openra\.log\.\Z", "", error))
+    first = pair.get("firstAttempt")
+    if isinstance(first, dict) and first.get("status") == "failed":
+        if error := portable_failure(first.get("error")):
+            diagnostics.append(error)
+    if error := portable_failure(pair.get("retryError")):
+        diagnostics.append(f"Retry failed. {error}")
+    if pair.get("status") == "failed":
+        if error := portable_failure(pair.get("error")):
+            diagnostics.append(error)
     return [*diagnostics, *history]
 
 
@@ -810,6 +819,10 @@ def verify_matrix(argv):
             first = pair.get("firstAttempt")
             if isinstance(first, dict) and first.get("status") == "failed" and isinstance(first.get("error"), str):
                 print(f"  First attempt: {first['error']}")
+            if error := portable_failure(pair.get("retryError")):
+                print(f"  Retry failed. {error}")
+            if status == "failed" and (error := portable_failure(pair.get("error"))):
+                print(f"  Failed attempt: {error}")
             for attempt, archive in archives:
                 print(f"  {attempt}: verified, {format_cutoff(archive, provisional=True)}")
     if selected is not None and (missing := missing_matrix_pairs(selected, seen)):
@@ -1053,15 +1066,16 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
     }
     if retry_of is not None:
         summary["retryOfSha256"] = retry_of
+    source_attempts = source_attempts or {}
+    for entry, launch in zip(summary["pairs"], launches):
+        diagnostics = [attempt for attempt in source_attempts.get(launch, []) if isinstance(attempt, str)]
+        if diagnostics:
+            entry["priorFailures"] = diagnostics
     write_matrix_summary(viewer, summary)
     if source_attempts:
         source = args.retry_matrix.resolve()
         for entry, launch in zip(summary["pairs"], launches):
-            history = source_attempts.get(launch, [])
-            diagnostics = [attempt for attempt in history if isinstance(attempt, str)]
-            if diagnostics:
-                entry["priorFailures"] = diagnostics
-            history = [attempt for attempt in history if isinstance(attempt, dict)]
+            history = [attempt for attempt in source_attempts.get(launch, []) if isinstance(attempt, dict)]
             try:
                 for index, attempt in enumerate(history, 1):
                     folder = "source-attempt" if index == len(history) else f"earlier-attempt-{index:03}"
@@ -1071,16 +1085,15 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
                         print(f"{entry['map']} seed {entry['seed']}: source logs could not be copied. {error}",
                               file=sys.stderr, flush=True)
                     else:
-                        if index == len(history):
-                            entry["sourceAttempt"] = archived
-                        else:
-                            entry.setdefault("earlierAttempts", []).append(archived)
+                        if previous := entry.get("sourceAttempt"):
+                            entry.setdefault("earlierAttempts", []).append(previous)
+                        entry["sourceAttempt"] = archived
+                        write_matrix_summary(viewer, summary)
             except KeyboardInterrupt:
                 entry["status"] = "interrupted"
                 write_matrix_summary(viewer, summary)
                 print(f"Matrix interrupted. See {viewer / 'summary.json'}.", file=sys.stderr)
                 return 130
-        write_matrix_summary(viewer, summary)
     for entry, (map_name, seed) in zip(summary["pairs"], launches):
         session = root / entry["directory"]
         session.mkdir()

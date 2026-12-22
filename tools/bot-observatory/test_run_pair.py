@@ -833,7 +833,12 @@ class MatrixVerificationTests(unittest.TestCase):
     def test_production_csv_reports_fallback_only_once(self):
         first = self.timeout_attempt("first", 290)
         first["observations"] = [record["observation"] for record in first["runs"]]
-        self.pair.update(first, firstAttempt=first, retryError="Client failed to start.")
+        retry_error = r"Client failed to start. See C:\OpenRA runs\retry\openra.log."
+        self.pair.update(first, firstAttempt=first, retryError=retry_error)
+        code, output, errors = self.verify()
+        self.assertEqual((code, errors), (1, ""))
+        self.assertIn("  Retry failed. Client failed to start.\n", output)
+        self.assertNotIn("OpenRA runs", output)
         code, output, errors = self.verify("--production-csv")
         self.assertEqual((code, errors), (1, ""))
         self.assertEqual([row["attempt"] for row in csv.DictReader(io.StringIO(output))],
@@ -1275,22 +1280,36 @@ class MatrixVerificationTests(unittest.TestCase):
 
     def test_interruption_during_archiving_keeps_a_readable_manifest(self):
         self.arrange_retry_history()
+        self.summary["pairs"].append({
+            "map": "warwind.oramap", "seed": 43, "status": "failed",
+            "error": "The 4-tick run timed out before writing a checkpoint.",
+        })
+        (self.viewer / "summary.json").write_text(json.dumps(self.summary), encoding="utf-8")
         copy_attempt = runner["copy_source_attempt"]
 
         def copy_until_interrupted(viewer, directory, source, attempt, folder):
+            snapshot = runner["read_matrix_summary"](viewer)
+            first, second = snapshot["pairs"]
+            self.assertEqual(second["priorFailures"], [self.summary["pairs"][1]["error"]])
             if folder == "earlier-attempt-002":
+                self.assertEqual(first["sourceAttempt"]["commonFollowUpMs"], 1600)
+                self.assertNotIn("earlierAttempts", first)
+                runner["verify_archived_attempts"](viewer, snapshot, first)
                 raise KeyboardInterrupt
             return copy_attempt(viewer, directory, source, attempt, folder)
 
         viewer, summary = self.interrupt_retry(copy_source_attempt=copy_until_interrupted)
-        entry, = summary["pairs"]
+        entry, untouched = summary["pairs"]
+        self.assertEqual(untouched["status"], "pending")
+        self.assertEqual(untouched["priorFailures"], [self.summary["pairs"][1]["error"]])
         self.assertEqual(entry["status"], "interrupted")
-        self.assertNotIn("sourceAttempt", entry)
-        self.assertEqual([item["commonFollowUpMs"] for item in entry["earlierAttempts"]], [1600])
+        self.assertNotIn("earlierAttempts", entry)
+        self.assertEqual(entry["sourceAttempt"]["commonFollowUpMs"], 1600)
         runner["verify_archived_attempts"](viewer, summary, entry)
         options = Namespace(retry_matrix=viewer, timeout=None, platform=None, checkpoint_ticks=None)
         launches, _, histories = runner["prepare_matrix_retry"](options)
-        self.assertEqual(histories[launches[0]], entry["earlierAttempts"])
+        self.assertEqual(histories[launches[0]], [entry["sourceAttempt"]])
+        self.assertEqual(histories[launches[1]], untouched["priorFailures"])
 
     def test_retry_omits_a_corrupt_older_attempt_and_a_duplicate_fallback(self):
         older, source, first = self.arrange_retry_history()
@@ -1312,11 +1331,12 @@ class MatrixVerificationTests(unittest.TestCase):
             copied = {**record, "log": "fallback/" + Path(record["log"]).name}
             self.write_log(copied, original_log)
             fallback["runs"].append(copied)
-        self.pair.update(fallback, retryError="Client failed to start.")
+        retry_error = r"Client failed to start. See C:\OpenRA runs\retry\openra.log."
+        self.pair.update(fallback, retryError=retry_error)
         self.assertEqual(self.verify()[0], 1)
         with redirect_stderr(io.StringIO()):
             _, _, recovered = runner["prepare_matrix_retry"](options)
-        self.assertEqual(recovered[launches[0]], [source, first])
+        self.assertEqual(recovered[launches[0]], ["Retry failed. Client failed to start.", source, first])
 
     def test_rejects_invalid_optional_batch_identifier(self):
         self.assertEqual(self.verify()[0], 0)
