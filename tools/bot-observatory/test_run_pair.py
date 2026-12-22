@@ -1311,6 +1311,62 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertEqual(histories[launches[0]], [entry["sourceAttempt"]])
         self.assertEqual(histories[launches[1]], untouched["priorFailures"])
 
+    def test_retry_recovers_an_archive_copied_before_the_summary_was_updated(self):
+        self.arrange_retry_history()
+        copy_attempt = runner["copy_source_attempt"]
+
+        def interrupt_after_copy(viewer, directory, source, attempt, folder):
+            archived = copy_attempt(viewer, directory, source, attempt, folder)
+            if folder == "earlier-attempt-002":
+                snapshot = runner["read_matrix_summary"](viewer)
+                self.assertEqual(snapshot["pairs"][0]["pendingArchive"], archived)
+                raise KeyboardInterrupt
+            return archived
+
+        viewer, summary = self.interrupt_retry(copy_source_attempt=interrupt_after_copy)
+        entry, = summary["pairs"]
+        published = entry["sourceAttempt"]
+        pending = entry["pendingArchive"]
+        self.assertEqual(published["commonFollowUpMs"], 1600)
+        self.assertEqual(pending["commonFollowUpMs"], 1700)
+        self.assertEqual(len(runner["verify_archived_attempts"](viewer, summary, entry)), 1)
+
+        def verify_interrupted():
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["--verify-matrix", str(viewer)]), 1)
+            return output.getvalue()
+
+        self.assertIn("Pending archive: verified, 1.70 s shared cutoff (provisional).", verify_interrupted())
+        options = Namespace(retry_matrix=viewer, timeout=None, platform=None, checkpoint_ticks=None)
+        launches, _, histories = runner["prepare_matrix_retry"](options)
+        self.assertEqual(histories[launches[0]], [published, pending])
+
+        log = viewer / pending["runs"][0]["log"]
+        log.write_bytes(log.read_bytes() + b" ")
+        with redirect_stderr(io.StringIO()) as errors:
+            launches, _, histories = runner["prepare_matrix_retry"](options)
+        self.assertEqual(histories[launches[0]], [published])
+        self.assertIn("pending archive could not be recovered", errors.getvalue())
+        self.assertIn("SHA-256 mismatch", errors.getvalue())
+        output = verify_interrupted()
+        self.assertIn("Pending archive: could not verify the copied logs.", output)
+        self.assertIn("SHA-256 mismatch", output)
+
+        entry["pendingArchive"] = {
+            **pending, "runs": [{**record, "log": record["log"].replace("pair-001/", "pair-002/")}
+                                for record in pending["runs"]],
+        }
+        runner["write_matrix_summary"](viewer, summary)
+        with redirect_stderr(io.StringIO()) as errors:
+            launches, _, histories = runner["prepare_matrix_retry"](options)
+        self.assertEqual(histories[launches[0]], [published])
+        self.assertIn("Pending archive paths do not match the pair and intervals", errors.getvalue())
+
+        entry["pendingArchive"] = published
+        runner["write_matrix_summary"](viewer, summary)
+        launches, _, histories = runner["prepare_matrix_retry"](options)
+        self.assertEqual(histories[launches[0]], [published])
+
     def test_retry_omits_a_corrupt_older_attempt_and_a_duplicate_fallback(self):
         older, source, first = self.arrange_retry_history()
         options = Namespace(retry_matrix=self.viewer, timeout=None, platform=None, checkpoint_ticks=None)

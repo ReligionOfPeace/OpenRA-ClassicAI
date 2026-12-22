@@ -338,7 +338,9 @@ retry the pair. Failure messages from earlier runs remain visible as
 failed automatic retry fell back to the first attempt's logs. The original
 engine log paths stay in their source manifests. The new folder publishes
 all prior failures before it starts copying recordings and updates the
-manifest after each successful copy. If a later copy fails, the newest
+manifest before and after each copy. A new resume can recover an archive
+whose files were copied just before an interruption, once both logs match
+their recorded hashes and match settings. If a later copy fails, the newest
 successfully copied recording remains the source attempt. The text report
 from the offline verifier lists these messages and checks every copied
 recording.
@@ -350,7 +352,9 @@ If the source records a checkpoint interval, the retry uses it unless
 Use the runner to audit a portable viewer export without OpenRA or game
 content. It checks the log hashes and recorded controls and recalculates
 first attack times and shared cutoffs from the saved observations. The text
-report lists each verified archived attempt and its provisional cutoff.
+report lists each verified archived attempt and its provisional cutoff. An
+interrupted copy is also reported when it contains a verified archive that
+the next resume can recover.
 
 ```sh
 python3 tools/bot-observatory/run-pair.py --verify-matrix ./observatory-runs/matrix-EXAMPLE/viewer

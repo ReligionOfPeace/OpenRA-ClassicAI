@@ -635,14 +635,38 @@ def portable_failure(error):
     return re.sub(r" See .+[\\/]openra\.log\.\Z", "", error.strip())
 
 
+def pending_archive(viewer, summary, pair):
+    attempt = pair.get("pendingArchive")
+    if attempt is None:
+        return None
+    if attempt["status"] != "incomplete" or len(attempt["runs"]) != len(summary["intervals"]):
+        raise ValueError("Invalid pending archive status or log count.")
+    directory = pair.get("directory", "")
+    paths = [record["log"] for record in attempt["runs"]]
+    folder = PurePosixPath(paths[0]).parent.name
+    if (not re.fullmatch(r"pair-[0-9]{3,}", directory) or
+            not re.fullmatch(r"source-attempt|earlier-attempt-[0-9]{3,}", folder) or
+            paths != [f"{directory}/{folder}/interval-{interval}.json" for interval in summary["intervals"]]):
+        raise ValueError("Pending archive paths do not match the pair and intervals.")
+    # No files have been published if the archive directory is still absent.
+    return attempt if (viewer / directory / folder).exists() else None
+
+
 def retry_history(viewer, summary, pair):
     earlier = pair.get("earlierAttempts", [])
     if not isinstance(earlier, list):
         print(f"{pair['map']} seed {pair['seed']}: earlier attempts must be an array.",
               file=sys.stderr, flush=True)
         earlier = []
+    pending = None
+    try:
+        pending = pending_archive(viewer, summary, pair)
+    except MATRIX_DATA_ERRORS as error:
+        print(f"{pair['map']} seed {pair['seed']}: pending archive could not be recovered. {error}",
+              file=sys.stderr, flush=True)
     candidates = [(attempt, False) for attempt in earlier]
-    candidates.extend(((pair.get("sourceAttempt"), False), (pair.get("firstAttempt"), True), (pair, False)))
+    candidates.extend(((pair.get("sourceAttempt"), False), (pending, False),
+                       (pair.get("firstAttempt"), True), (pair, False)))
     history = []
     for attempt, first in candidates:
         if not isinstance(attempt, dict) or attempt.get("status") != "incomplete":
@@ -650,9 +674,13 @@ def retry_history(viewer, summary, pair):
         try:
             verify_archived_attempt(viewer, summary, pair["seed"], attempt, first)
         except MATRIX_DATA_ERRORS as error:
-            print(f"{pair['map']} seed {pair['seed']}: source logs could not be archived. {error}",
-                  file=sys.stderr, flush=True)
+            detail = "pending archive could not be recovered" if attempt is pending else "source logs could not be archived"
+            print(f"{pair['map']} seed {pair['seed']}: {detail}. {error}", file=sys.stderr, flush=True)
         else:
+            if attempt is pending:
+                paths = [record["log"] for record in attempt["runs"]]
+                if any(paths == [record["log"] for record in archive["runs"]] for archive in history):
+                    continue
             history.append(attempt)
     if (len(history) >= 2 and history[-1] is pair and
             history[-2] is pair.get("firstAttempt") and repeats_first_attempt(pair)):
@@ -742,6 +770,17 @@ def format_cutoff(result, provisional=False):
     return "no shared cutoff"
 
 
+def describe_pending_archive(viewer, summary, pair):
+    try:
+        attempt = pending_archive(viewer, summary, pair)
+        if attempt is None:
+            return "no copied logs available"
+        result = verify_archived_attempt(viewer, summary, pair["seed"], attempt)
+    except MATRIX_DATA_ERRORS as error:
+        return f"could not verify the copied logs. {error}"
+    return f"verified, {format_cutoff(result, provisional=True)}. Resume the batch to include it."
+
+
 def verify_matrix(argv):
     parser = argparse.ArgumentParser(description="Verify a saved Bot Observatory matrix without launching OpenRA.")
     parser.add_argument("--verify-matrix", type=Path, required=True, metavar="VIEWER_FOLDER")
@@ -825,6 +864,8 @@ def verify_matrix(argv):
                 print(f"  Failed attempt: {error}")
             for attempt, archive in archives:
                 print(f"  {attempt}: verified, {format_cutoff(archive, provisional=True)}")
+            if pair.get("pendingArchive") is not None:
+                print(f"  Pending archive: {describe_pending_archive(viewer, summary, pair)}")
     if selected is not None and (missing := missing_matrix_pairs(selected, seen)):
         print(f"Missing requested pairs: {missing}.", file=sys.stderr)
         all_complete = False
@@ -1012,21 +1053,25 @@ def export_matrix_pair(viewer, directory, intervals, recordings, passed):
             "commonProductionMs": production, "runs": records}
 
 
-def copy_source_attempt(viewer, directory, source, pair, subdirectory="source-attempt"):
-    logs = [read_matrix_log_bytes(source, record) for record in pair["runs"]]
-    pair_directory = viewer / directory
-    pair_directory.mkdir(exist_ok=True, parents=True)
-    archived = []
-    with tempfile.TemporaryDirectory(prefix=".archive-", dir=pair_directory) as temporary:
-        staging = Path(temporary)
-        for record, data in zip(pair["runs"], logs):
-            name = f"interval-{record['interval']}.json"
-            write_staged_bytes(staging / name, data)
-            archived.append({**record, "log": f"{directory}/{subdirectory}/{name}"})
-        retry_file_contention(lambda: staging.replace(pair_directory / subdirectory))
-    result = {"status": "incomplete", "commonFollowUpMs": pair["commonFollowUpMs"], "runs": archived}
+def archived_recording(pair, directory, subdirectory):
+    records = [{**record, "log": f"{directory}/{subdirectory}/interval-{record['interval']}.json"}
+               for record in pair["runs"]]
+    result = {"status": "incomplete", "commonFollowUpMs": pair["commonFollowUpMs"], "runs": records}
     if "commonProductionMs" in pair:
         result["commonProductionMs"] = pair["commonProductionMs"]
+    return result
+
+
+def copy_source_attempt(viewer, directory, source, pair, subdirectory="source-attempt"):
+    logs = [read_matrix_log_bytes(source, record) for record in pair["runs"]]
+    result = archived_recording(pair, directory, subdirectory)
+    pair_directory = viewer / directory
+    pair_directory.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(prefix=".archive-", dir=pair_directory) as temporary:
+        staging = Path(temporary)
+        for record, data in zip(result["runs"], logs):
+            write_staged_bytes(staging / PurePosixPath(record["log"]).name, data)
+        retry_file_contention(lambda: staging.replace(pair_directory / subdirectory))
     return result
 
 
@@ -1079,6 +1124,9 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
             try:
                 for index, attempt in enumerate(history, 1):
                     folder = "source-attempt" if index == len(history) else f"earlier-attempt-{index:03}"
+                    # Publish the expected paths and hashes before making the archived files visible.
+                    entry["pendingArchive"] = archived_recording(attempt, entry["directory"], folder)
+                    write_matrix_summary(viewer, summary)
                     try:
                         archived = copy_source_attempt(viewer, entry["directory"], source, attempt, folder)
                     except RECORDING_ERRORS as error:
@@ -1088,7 +1136,8 @@ def run_matrix(args, launches=None, retry_of=None, source_attempts=None):
                         if previous := entry.get("sourceAttempt"):
                             entry.setdefault("earlierAttempts", []).append(previous)
                         entry["sourceAttempt"] = archived
-                        write_matrix_summary(viewer, summary)
+                    del entry["pendingArchive"]
+                    write_matrix_summary(viewer, summary)
             except KeyboardInterrupt:
                 entry["status"] = "interrupted"
                 write_matrix_summary(viewer, summary)
