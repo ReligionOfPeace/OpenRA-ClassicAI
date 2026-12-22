@@ -1331,6 +1331,12 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertEqual(pending["commonFollowUpMs"], 1700)
         self.assertEqual(len(runner["verify_archived_attempts"](viewer, summary, entry)), 1)
 
+        def verify_interrupted():
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["--verify-matrix", str(viewer)]), 1)
+            return output.getvalue()
+
+        self.assertIn("Pending archive: verified, 1.70 s shared cutoff (provisional).", verify_interrupted())
         options = Namespace(retry_matrix=viewer, timeout=None, platform=None, checkpoint_ticks=None)
         launches, _, histories = runner["prepare_matrix_retry"](options)
         self.assertEqual(histories[launches[0]], [published, pending])
@@ -1342,6 +1348,9 @@ class MatrixVerificationTests(unittest.TestCase):
         self.assertEqual(histories[launches[0]], [published])
         self.assertIn("pending archive could not be recovered", errors.getvalue())
         self.assertIn("SHA-256 mismatch", errors.getvalue())
+        output = verify_interrupted()
+        self.assertIn("Pending archive: could not verify the copied logs.", output)
+        self.assertIn("SHA-256 mismatch", output)
 
         entry["pendingArchive"] = {
             **pending, "runs": [{**record, "log": record["log"].replace("pair-001/", "pair-002/")}

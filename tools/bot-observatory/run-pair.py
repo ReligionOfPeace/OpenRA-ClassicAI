@@ -770,6 +770,17 @@ def format_cutoff(result, provisional=False):
     return "no shared cutoff"
 
 
+def describe_pending_archive(viewer, summary, pair):
+    try:
+        attempt = pending_archive(viewer, summary, pair)
+        if attempt is None:
+            return "no copied logs available"
+        result = verify_archived_attempt(viewer, summary, pair["seed"], attempt)
+    except MATRIX_DATA_ERRORS as error:
+        return f"could not verify the copied logs. {error}"
+    return f"verified, {format_cutoff(result, provisional=True)}. Resume the batch to include it."
+
+
 def verify_matrix(argv):
     parser = argparse.ArgumentParser(description="Verify a saved Bot Observatory matrix without launching OpenRA.")
     parser.add_argument("--verify-matrix", type=Path, required=True, metavar="VIEWER_FOLDER")
@@ -853,6 +864,8 @@ def verify_matrix(argv):
                 print(f"  Failed attempt: {error}")
             for attempt, archive in archives:
                 print(f"  {attempt}: verified, {format_cutoff(archive, provisional=True)}")
+            if pair.get("pendingArchive") is not None:
+                print(f"  Pending archive: {describe_pending_archive(viewer, summary, pair)}")
     if selected is not None and (missing := missing_matrix_pairs(selected, seen)):
         print(f"Missing requested pairs: {missing}.", file=sys.stderr)
         all_complete = False
