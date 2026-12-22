@@ -338,7 +338,9 @@ retry the pair. Failure messages from earlier runs remain visible as
 failed automatic retry fell back to the first attempt's logs. The original
 engine log paths stay in their source manifests. The new folder publishes
 all prior failures before it starts copying recordings and updates the
-manifest after each successful copy. If a later copy fails, the newest
+manifest before and after each copy. A new resume can recover an archive
+whose files were copied just before an interruption, once both logs match
+their recorded hashes and match settings. If a later copy fails, the newest
 successfully copied recording remains the source attempt. The text report
 from the offline verifier lists these messages and checks every copied
 recording.
